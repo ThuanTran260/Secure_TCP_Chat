@@ -47,21 +47,33 @@ public final class MediaBubbles {
     }
 
     public Node create(ChatMessage message) {
-        VBox box = new VBox(8); box.setMaxWidth(340);
-        if ("file".equals(message.getKind())) { fileCard(box, message); return box; }
+        // Only the content is rebuilt between states, so a running save keeps reporting on a visible label.
+        VBox content = new VBox(8);
+        VBox box = new VBox(8, content, saveRow(message)); box.setMaxWidth(340);
+        if ("file".equals(message.getKind())) fileCard(content, message);
+        else load(content, message);
+        return box;
+    }
+
+    private void load(VBox box, ChatMessage message) {
         Label loading = new Label("Đang tải " + name(message) + "…"); loading.getStyleClass().add("muted");
-        box.getChildren().add(loading);
+        box.getChildren().setAll(loading);
         loader.apply(message).whenComplete((path, failure) -> Platform.runLater(() -> {
             if (disposed) return;
-            box.getChildren().clear();
-            if (failure != null) { box.getChildren().add(new Label("Không tải được tệp này")); fileCard(box, message); return; }
+            if (failure != null) { loadFailed(box, message); return; }
             switch (message.getKind()) {
-                case "image" -> image(box, message, path);
+                case "image" -> { box.getChildren().clear(); image(box, message, path); }
+                // The loading label stays until the player opens.
                 case "video", "audio" -> player(box, message, path);
-                default -> fileCard(box, message);
+                default -> { box.getChildren().clear(); fileCard(box, message); }
             }
         }));
-        return box;
+    }
+
+    private void loadFailed(VBox box, ChatMessage message) {
+        Button retry = new Button("Thử tải lại"); retry.getStyleClass().add("media-action");
+        retry.setOnAction(event -> load(box, message));
+        box.getChildren().setAll(new Label("Không tải được tệp này"), retry);
     }
 
     private void image(VBox box, ChatMessage message, Path path) {
@@ -80,13 +92,10 @@ public final class MediaBubbles {
             if (failed) { box.getChildren().clear(); box.getChildren().add(new Label("Không hiển thị được ảnh này")); fileCard(box, message); }
         });
         if (image.isError()) { box.getChildren().clear(); box.getChildren().add(new Label("Không hiển thị được ảnh này")); }
-        box.getChildren().add(saveRow(message));
     }
 
     private void player(VBox box, ChatMessage message, Path path) {
         boolean video = "video".equals(message.getKind());
-        Label loading = new Label("Đang tải " + name(message) + "…"); loading.getStyleClass().add("muted");
-        box.getChildren().add(loading);
         VideoPlayer.open(path, 320, 320, work).whenComplete((player, failure) -> Platform.runLater(() -> {
             if (disposed) { if (player != null) player.dispose(); return; }
             box.getChildren().clear();
@@ -118,7 +127,7 @@ public final class MediaBubbles {
             player.dispose(); players.remove(player); if (active == player) active = null;
             box.getChildren().clear(); playbackFailed(box, message, video);
         });
-        HBox controls = new HBox(8, play, seek, time); controls.setAlignment(Pos.CENTER_LEFT); box.getChildren().addAll(controls, saveRow(message));
+        HBox controls = new HBox(8, play, seek, time); controls.setAlignment(Pos.CENTER_LEFT); box.getChildren().add(controls);
     }
 
     /** Runs {@code seek} once per gesture: when a thumb drag ends, or on mouse release after a track click. */
@@ -140,27 +149,29 @@ public final class MediaBubbles {
         Label title = new Label("📄  " + name(message)); title.setWrapText(true); title.setMaxWidth(310); title.getStyleClass().add("attachment-title");
         long size = message.getSize() == null ? 0 : message.getSize();
         Label length = new Label(String.format(Locale.ROOT, "%.1f %s", size >= 1024 * 1024 ? size / (1024d * 1024) : size / 1024d, size >= 1024 * 1024 ? "MB" : "KB")); length.getStyleClass().add("muted");
-        box.getChildren().addAll(title, length, saveRow(message));
+        box.getChildren().addAll(title, length);
     }
 
     private Node saveRow(ChatMessage message) {
         Button save = new Button("Lưu về máy"); save.getStyleClass().add("media-action"); save.setUserData("save");
         Label status = new Label(); status.getStyleClass().add("muted"); status.setWrapText(true); status.setMaxWidth(310);
-        save.setOnAction(event -> save(message, status));
+        save.setOnAction(event -> save(message, save, status));
         return new VBox(4, save, status);
     }
 
-    private void save(ChatMessage message, Label status) {
+    private void save(ChatMessage message, Button button, Label status) {
         Optional<Path> chosen = target.choose(suggestedName(message.getFileName()));
         if (chosen.isEmpty()) return;
         Path destination = chosen.get();
+        // Disabled until this save ends, so two copies never write the same target in parallel.
+        button.setDisable(true);
         status.setText("Đang lưu…");
         // Composing turns an exception thrown by the loader itself into an ordinary save failure.
         CompletableFuture.completedFuture(message).thenCompose(loader).thenAcceptAsync(path -> {
             try { Files.copy(path, destination, StandardCopyOption.REPLACE_EXISTING); }
             catch (Exception e) { throw new CompletionException(e); }
         }, work).whenComplete((done, failure) -> Platform.runLater(() -> {
-            if (!disposed) status.setText(failure == null ? "Đã lưu: " + destination.getFileName() : "");
+            if (!disposed) { button.setDisable(false); status.setText(failure == null ? "Đã lưu: " + destination.getFileName() : ""); }
             // Reported even after a conversation switch, otherwise the user believes the file was saved.
             if (failure != null) errors.accept(failure);
         }));

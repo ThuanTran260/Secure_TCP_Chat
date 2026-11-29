@@ -127,11 +127,76 @@ class MediaBubblesPlaybackTest {
         assertEquals(List.of("Lưu về máy"), buttonTexts(bubble));
     }
 
-    @Test @Timeout(20) void downloadFailureOffersOneSaveButton() throws Exception {
-        useSaving(name -> Optional.empty(), message -> CompletableFuture.failedFuture(new java.io.IOException("offline")), IO);
+    @Test @Timeout(20) void loadingBubbleHasSaveButton() throws Exception {
+        useSaving(name -> Optional.empty(), message -> new CompletableFuture<>(), IO);
+        Node bubble = bubble("video", "clip.mp4", video);
+        assertTrue(texts(bubble).contains("Đang tải clip.mp4…"), texts(bubble).toString());
+        assertEquals(List.of("Lưu về máy"), buttonTexts(bubble));
+    }
+
+    @Test @Timeout(20) void retryReloadsBubble() throws Exception {
+        AtomicInteger loads = new AtomicInteger();
+        useSaving(name -> Optional.empty(), message -> loads.incrementAndGet() == 1
+                ? CompletableFuture.failedFuture(new java.io.IOException("offline")) : cached(message), IO);
         Node bubble = bubble("video", "clip.mp4", video);
         waitFor(() -> texts(bubble).contains("Không tải được tệp này"), 8_000);
-        assertEquals(List.of("Lưu về máy"), buttonTexts(bubble));
+        assertEquals(List.of("Thử tải lại", "Lưu về máy"), buttonTexts(bubble));
+        runFx(() -> find(bubble, Button.class).stream().filter(b -> "Thử tải lại".equals(b.getText())).findFirst().orElseThrow().fire());
+        waitForControls(bubble);
+        assertEquals(2, loads.get());
+        assertFalse(texts(bubble).contains("Không tải được tệp này"), texts(bubble).toString());
+        assertFalse(buttonTexts(bubble).contains("Thử tải lại"), buttonTexts(bubble).toString());
+        assertEquals(1, saveButtonCount(bubble), buttonTexts(bubble).toString());
+    }
+
+    @Test @Timeout(20) void saveDuringLoadWaitsForDownload() throws Exception {
+        Path chosen = Files.createTempDirectory(dir, "out").resolve("clip.mp4");
+        CompletableFuture<Path> download = new CompletableFuture<>();
+        useSaving(name -> Optional.of(chosen), message -> download, IO);
+        Node bubble = bubble("video", "clip.mp4", video);
+        runFx(() -> saveButton(bubble).fire());
+        assertEquals("Đang lưu…", saveStatus(bubble));
+        assertFalse(Files.exists(chosen));
+        download.complete(video);
+        waitFor(() -> saveStatus(bubble).equals("Đã lưu: clip.mp4"), 5_000);
+        assertEquals(-1, Files.mismatch(video, chosen));
+        waitForControls(bubble);
+        assertEquals("Đã lưu: clip.mp4", saveStatus(bubble));
+        assertEquals(1, saveButtonCount(bubble), buttonTexts(bubble).toString());
+    }
+
+    @Test @Timeout(20) void saveStatusStaysOnTheBubbleWhenAnErrorReplacesItsContent() throws Exception {
+        Path garbage = MediaFixtures.garbage(dir);
+        Path chosen = Files.createTempDirectory(dir, "out").resolve("bad.png");
+        // Separate futures let the bubble reach its error state while the save is still running.
+        CompletableFuture<Path> shown = new CompletableFuture<>(), saved = new CompletableFuture<>();
+        AtomicInteger loads = new AtomicInteger();
+        useSaving(name -> Optional.of(chosen), message -> loads.incrementAndGet() == 1 ? shown : saved, IO);
+        Node bubble = bubble("image", "bad.png", garbage);
+        runFx(() -> saveButton(bubble).fire());
+        shown.complete(garbage);
+        waitFor(() -> texts(bubble).contains("Không hiển thị được ảnh này"), 8_000);
+        assertEquals(1, saveButtonCount(bubble), buttonTexts(bubble).toString());
+        assertEquals("Đang lưu…", saveStatus(bubble));
+        assertTrue(saveDisabled(bubble));
+        saved.complete(garbage);
+        waitFor(() -> saveStatus(bubble).equals("Đã lưu: bad.png"), 5_000);
+        assertFalse(saveDisabled(bubble));
+    }
+
+    @Test @Timeout(20) void saveButtonIsDisabledWhileSaving() throws Exception {
+        Path chosen = Files.createTempDirectory(dir, "out").resolve("clip.mp4");
+        CompletableFuture<Path> download = new CompletableFuture<>();
+        AtomicInteger loads = new AtomicInteger();
+        useSaving(name -> Optional.of(chosen), message -> { loads.incrementAndGet(); return download; }, Runnable::run);
+        Node bubble = bubble("file", "clip.mp4", video);
+        assertFalse(saveDisabled(bubble));
+        runFx(() -> saveButton(bubble).fire());
+        assertTrue(saveDisabled(bubble));
+        runFx(() -> saveButton(bubble).fire());
+        assertEquals(1, loads.get());
+        download.complete(video);
+        assertFalse(saveDisabled(bubble));
     }
 
     @Test @Timeout(20) void saveCopiesCachedFileToChosenPath() throws Exception {
@@ -162,6 +227,7 @@ class MediaBubblesPlaybackTest {
         runFx(() -> saveButton(bubble).fire());
         waitFor(() -> !failures.isEmpty(), 5_000);
         assertEquals("", saveStatus(bubble));
+        assertFalse(saveDisabled(bubble));
         assertEquals(1, failures.size());
     }
 
@@ -246,6 +312,7 @@ class MediaBubblesPlaybackTest {
         return find(root, Button.class).stream().filter(b -> "save".equals(b.getUserData())).findFirst().orElseThrow();
     }
     private static String saveStatus(Node root) { return fx(() -> find(saveButton(root).getParent(), Label.class).get(0).getText()); }
+    private static boolean saveDisabled(Node root) { return fx(() -> saveButton(root).isDisabled()); }
 
     private static MouseEvent mouse(EventType<MouseEvent> type) {
         return new MouseEvent(type, 0, 0, 0, 0, MouseButton.PRIMARY, 1, false, false, false, false, true, false, false, false, false, false, null);
