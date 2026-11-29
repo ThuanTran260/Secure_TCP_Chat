@@ -13,10 +13,13 @@ import javafx.scene.input.MouseButton;
 import javafx.scene.input.MouseEvent;
 import org.junit.jupiter.api.*;
 import org.junit.jupiter.api.io.TempDir;
+import javax.imageio.ImageIO;
+import java.awt.image.BufferedImage;
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 import static com.example.securechat.gui.VideoPlayerTest.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -27,6 +30,7 @@ class MediaBubblesPlaybackTest {
     private static Path video, audio;
     private MediaCache cache;
     private MediaBubbles bubbles;
+    private final List<Throwable> failures = new CopyOnWriteArrayList<>();
 
     @BeforeAll static void setUp() throws Exception {
         try { Platform.startup(() -> {}); } catch (IllegalStateException alreadyStarted) { }
@@ -92,6 +96,109 @@ class MediaBubblesPlaybackTest {
         assertEquals(List.of("Lưu về máy"), fx(() -> find(bubble, Button.class).stream().map(Button::getText).toList()));
     }
 
+    @Test @Timeout(20) void videoBubbleHasSaveButton() throws Exception {
+        Node bubble = bubble("video", "clip.mp4", video);
+        waitForControls(bubble);
+        assertEquals(1, saveButtonCount(bubble), buttonTexts(bubble).toString());
+    }
+
+    @Test @Timeout(20) void audioBubbleHasSaveButton() throws Exception {
+        Node bubble = bubble("audio", "voice.m4a", audio);
+        waitForControls(bubble);
+        assertEquals(1, saveButtonCount(bubble), buttonTexts(bubble).toString());
+    }
+
+    @Test @Timeout(20) void imageBubbleHasOneSaveButton() throws Exception {
+        Path picture = dir.resolve("picture.png");
+        ImageIO.write(new BufferedImage(32, 32, BufferedImage.TYPE_INT_RGB), "png", picture.toFile());
+        Node bubble = bubble("image", "picture.png", picture);
+        waitFor(() -> fx(() -> find(bubble, ImageView.class).stream().anyMatch(v -> v.getImage().getProgress() == 1)), 8_000);
+        assertEquals(1, saveButtonCount(bubble), buttonTexts(bubble).toString());
+    }
+
+    @Test @Timeout(20) void undisplayableImageKeepsOneSaveButton() throws Exception {
+        Node bubble = bubble("image", "bad.png", MediaFixtures.garbage(dir));
+        waitFor(() -> texts(bubble).contains("Không hiển thị được ảnh này"), 8_000);
+        assertEquals(1, saveButtonCount(bubble), buttonTexts(bubble).toString());
+    }
+
+    @Test @Timeout(20) void fileBubbleHasSaveButton() throws Exception {
+        Node bubble = bubble("file", "report.pdf", audio);
+        assertEquals(List.of("Lưu về máy"), buttonTexts(bubble));
+    }
+
+    @Test @Timeout(20) void downloadFailureOffersOneSaveButton() throws Exception {
+        useSaving(name -> Optional.empty(), message -> CompletableFuture.failedFuture(new java.io.IOException("offline")), IO);
+        Node bubble = bubble("video", "clip.mp4", video);
+        waitFor(() -> texts(bubble).contains("Không tải được tệp này"), 8_000);
+        assertEquals(List.of("Lưu về máy"), buttonTexts(bubble));
+    }
+
+    @Test @Timeout(20) void saveCopiesCachedFileToChosenPath() throws Exception {
+        Path chosen = Files.createTempDirectory(dir, "out").resolve("clip.mp4");
+        List<String> suggested = new CopyOnWriteArrayList<>();
+        useSaving(name -> { suggested.add(name); return Optional.of(chosen); }, this::cached, IO);
+        Node bubble = bubble("file", "Video Tết?.mp4", video);
+        runFx(() -> saveButton(bubble).fire());
+        waitFor(() -> saveStatus(bubble).equals("Đã lưu: clip.mp4"), 5_000);
+        assertEquals(-1, Files.mismatch(video, chosen));
+        assertEquals(List.of("Video Tết_.mp4"), suggested);
+    }
+
+    @Test @Timeout(20) void saveCancelledDoesNothing() throws Exception {
+        AtomicInteger loads = new AtomicInteger();
+        useSaving(name -> Optional.empty(), message -> { loads.incrementAndGet(); return cached(message); }, IO);
+        Node bubble = bubble("file", "clip.mp4", video);
+        runFx(() -> saveButton(bubble).fire());
+        assertEquals(0, loads.get());
+        assertEquals("", saveStatus(bubble));
+    }
+
+    @Test @Timeout(20) void saveFailureReportsError() throws Exception {
+        // A destination below a regular file can never be written.
+        Path chosen = Files.createTempFile(dir, "blocker", ".txt").resolve("clip.mp4");
+        useSaving(name -> Optional.of(chosen), this::cached, IO);
+        Node bubble = bubble("file", "clip.mp4", video);
+        runFx(() -> saveButton(bubble).fire());
+        waitFor(() -> !failures.isEmpty(), 5_000);
+        assertEquals("", saveStatus(bubble));
+        assertEquals(1, failures.size());
+    }
+
+    @Test @Timeout(20) void saveShowsProgressUntilTheDownloadCompletes() throws Exception {
+        Path chosen = Files.createTempDirectory(dir, "out").resolve("clip.mp4");
+        CompletableFuture<Path> download = new CompletableFuture<>();
+        useSaving(name -> Optional.of(chosen), message -> download, Runnable::run);
+        Node bubble = bubble("file", "clip.mp4", video);
+        runFx(() -> saveButton(bubble).fire());
+        assertEquals("Đang lưu…", saveStatus(bubble));
+        assertFalse(Files.exists(chosen));
+        download.complete(video);
+        assertEquals("Đã lưu: clip.mp4", saveStatus(bubble));
+        assertEquals(-1, Files.mismatch(video, chosen));
+    }
+
+    @Test @Timeout(20) void disposingMidSaveFinishesTheCopyWithoutUpdatingTheBubble() throws Exception {
+        Path chosen = Files.createTempDirectory(dir, "out").resolve("clip.mp4");
+        CompletableFuture<Path> download = new CompletableFuture<>();
+        // A direct executor makes the copy and the queued UI update happen as soon as the download completes.
+        useSaving(name -> Optional.of(chosen), message -> download, Runnable::run);
+        Node bubble = bubble("file", "clip.mp4", video);
+        runFx(() -> saveButton(bubble).fire());
+        runFx(bubbles::dispose);
+        download.complete(video);
+        assertEquals("Đang lưu…", saveStatus(bubble));
+        assertEquals(-1, Files.mismatch(video, chosen));
+        assertTrue(failures.isEmpty(), failures.toString());
+    }
+
+    @Test void suggestedNameSanitises() {
+        assertEquals("c_d_.mp4", MediaBubbles.suggestedName("a/b\\c:d?.mp4"));
+        assertEquals("Video Tết.mp4", MediaBubbles.suggestedName("Video Tết.mp4"));
+        assertEquals("attachment", MediaBubbles.suggestedName(null));
+        assertEquals("attachment", MediaBubbles.suggestedName(""));
+    }
+
     @Test @Timeout(20) void draggingOrClickingTheSeekBarSeeksOnce() {
         AtomicInteger seeks = new AtomicInteger();
         Slider slider = fx(() -> { Slider s = new Slider(0, 10, 0); MediaBubbles.seekOnRelease(s, seeks::incrementAndGet); return s; });
@@ -106,6 +213,16 @@ class MediaBubblesPlaybackTest {
         });
         assertEquals(2, seeks.get());
     }
+
+    /** Replaces the bubbles under test with one whose save dialog and download are controlled by the test. */
+    private void useSaving(MediaBubbles.SaveTarget target, Function<ChatMessage, CompletableFuture<Path>> loader, Executor work) {
+        bubbles = fx(() -> new MediaBubbles(cache, work, null, failures::add, target, loader));
+    }
+    private CompletableFuture<Path> cached(ChatMessage message) { return cache.get(null, message.getFileId(), message.getFileName()); }
+    private static Button saveButton(Node root) {
+        return find(root, Button.class).stream().filter(b -> "save".equals(b.getUserData())).findFirst().orElseThrow();
+    }
+    private static String saveStatus(Node root) { return fx(() -> find(saveButton(root).getParent(), Label.class).get(0).getText()); }
 
     private static MouseEvent mouse(EventType<MouseEvent> type) {
         return new MouseEvent(type, 0, 0, 0, 0, MouseButton.PRIMARY, 1, false, false, false, false, true, false, false, false, false, false, null);
@@ -126,6 +243,8 @@ class MediaBubblesPlaybackTest {
         return find(root, Button.class).stream().filter(b -> b.getStyleClass().contains("media-play")).findFirst().orElse(null);
     }
     private static String text(Node bubble) { return fx(() -> playButton(bubble).getText()); }
+    private static List<String> buttonTexts(Node bubble) { return fx(() -> find(bubble, Button.class).stream().map(Button::getText).toList()); }
+    private static long saveButtonCount(Node bubble) { return buttonTexts(bubble).stream().filter("Lưu về máy"::equals).count(); }
     private static List<String> texts(Node bubble) { return fx(() -> find(bubble, Label.class).stream().map(Label::getText).toList()); }
     private static <T> List<T> find(Node root, Class<T> type) {
         List<T> found = new ArrayList<>();
