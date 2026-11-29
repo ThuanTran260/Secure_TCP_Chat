@@ -126,7 +126,7 @@ public final class MainView extends BorderPane {
     }
 
     private void createMedia() {
-        if (getScene() != null) media = new MediaBubbles(client, cache, work, getScene().getWindow(), this::showError);
+        if (getScene() != null) media = new MediaBubbles(client, cache, work, getScene().getWindow(), failure -> { if (!disposed) showError(failure); });
     }
 
     private void requestHistory(String id) {

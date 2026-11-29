@@ -39,6 +39,39 @@ class MediaCacheTest {
         assertThrows(IllegalArgumentException.class, () -> cache.pathFor("../escape", "a.png"));
     }
 
+    @Test void failedDownloadIsFetchedAgainByTheNextGet() throws Exception {
+        ChatServer server = new ChatServer(serverContext, TestUsers.store(), 0,
+                new ServerOptions(Duration.ofSeconds(10), 256, LoginThrottle.defaults(), temporary.resolve("data")));
+        int port = server.start();
+        try (ChatClient client = new ChatClient(clientContext)) {
+            client.connect("localhost", port, Protocol.CONNECT_TIMEOUT_MS);
+            assertTrue(Boolean.TRUE.equals(client.login("an", "An@12345".toCharArray()).getSuccess()));
+            BlockingQueue<ChatMessage> inbox = new LinkedBlockingQueue<>();
+            client.startReceiving(inbox::add, error -> { });
+            byte[] source = new byte[10_000]; new Random(7).nextBytes(source);
+            Path upload = temporary.resolve("sample.png"); Files.write(upload, source);
+            String fileId = client.uploadFile("lobby", upload, "image");
+            awaitAnnouncement(inbox, fileId);
+            // Hiding the stored bytes makes the server refuse the first download.
+            Path stored = temporary.resolve("data").resolve("files").resolve(fileId + ".bin");
+            Path hidden = temporary.resolve("hidden.bin");
+            Files.move(stored, hidden);
+            MediaCache cache = new MediaCache(temporary.resolve("cache"));
+            CompletableFuture<Path> failed = cache.get(client, fileId, "sample.png");
+            assertThrows(ExecutionException.class, () -> failed.get(10, TimeUnit.SECONDS));
+            Files.move(hidden, stored);
+            // A waiter can wake just before the eviction callback has run.
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            CompletableFuture<Path> retried = cache.get(client, fileId, "sample.png");
+            while (retried == failed && System.nanoTime() < deadline) {
+                Thread.sleep(10);
+                retried = cache.get(client, fileId, "sample.png");
+            }
+            assertNotSame(failed, retried, "A failed download must not stay cached");
+            assertArrayEquals(source, Files.readAllBytes(retried.get(10, TimeUnit.SECONDS)));
+        } finally { server.stop(); }
+    }
+
     @Test void concurrentGetSharesOneDownload() throws Exception {
         ChatServer server = new ChatServer(serverContext, TestUsers.store(), 0,
                 new ServerOptions(Duration.ofSeconds(10), 256, LoginThrottle.defaults(), temporary.resolve("data")));
@@ -52,13 +85,7 @@ class MediaCacheTest {
             byte[] source = new byte[300_000]; new Random(42).nextBytes(source);
             Path upload = temporary.resolve("sample.png"); Files.write(upload, source);
             String fileId = client.uploadFile("lobby", upload, "image");
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-            boolean announced = false;
-            while (System.nanoTime() < deadline) {
-                ChatMessage message = inbox.poll(200, TimeUnit.MILLISECONDS);
-                if (message != null && fileId.equals(message.getFileId())) { announced = true; break; }
-            }
-            assertTrue(announced, "Server must finish storing upload before download");
+            awaitAnnouncement(inbox, fileId);
             MediaCache cache = new MediaCache(temporary.resolve("cache"));
             CyclicBarrier start = new CyclicBarrier(2);
             Callable<CompletableFuture<Path>> get = () -> { start.await(); return cache.get(client, fileId, "sample.png"); };
@@ -75,5 +102,14 @@ class MediaCacheTest {
             assertEquals(firstPath, new MediaCache(firstPath.getParent()).get(client, fileId, "sample.png").get(5, TimeUnit.SECONDS),
                     "Completed cache entries must work without another network request");
         } finally { callers.shutdownNow(); server.stop(); }
+    }
+
+    private static void awaitAnnouncement(BlockingQueue<ChatMessage> inbox, String fileId) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (System.nanoTime() < deadline) {
+            ChatMessage message = inbox.poll(200, TimeUnit.MILLISECONDS);
+            if (message != null && fileId.equals(message.getFileId())) return;
+        }
+        fail("Server must finish storing upload before download");
     }
 }
