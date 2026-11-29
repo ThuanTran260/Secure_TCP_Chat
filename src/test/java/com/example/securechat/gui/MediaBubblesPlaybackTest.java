@@ -202,6 +202,19 @@ class MediaBubblesPlaybackTest {
         assertTrue(failures.isEmpty(), failures.toString());
     }
 
+    @Test @Timeout(20) void disposingMidSaveStillReportsACopyFailure() throws Exception {
+        Path chosen = Files.createTempFile(dir, "blocker", ".txt").resolve("clip.mp4");
+        CompletableFuture<Path> download = new CompletableFuture<>();
+        useSaving(name -> Optional.of(chosen), message -> download, Runnable::run);
+        Node bubble = bubble("file", "clip.mp4", video);
+        runFx(() -> saveButton(bubble).fire());
+        runFx(bubbles::dispose);
+        download.complete(video);
+        // Reading the status goes through the FX queue, so the queued completion has run by now.
+        assertEquals("Đang lưu…", saveStatus(bubble));
+        assertEquals(1, failures.size(), failures.toString());
+    }
+
     @Test void suggestedNameSanitises() {
         assertEquals("c_d_.mp4", MediaBubbles.suggestedName("a/b\\c:d?.mp4"));
         assertEquals("Video Tết.mp4", MediaBubbles.suggestedName("Video Tết.mp4"));

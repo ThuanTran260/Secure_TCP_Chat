@@ -160,8 +160,8 @@ public final class MediaBubbles {
             try { Files.copy(path, destination, StandardCopyOption.REPLACE_EXISTING); }
             catch (Exception e) { throw new CompletionException(e); }
         }, work).whenComplete((done, failure) -> Platform.runLater(() -> {
-            if (disposed) return;
-            status.setText(failure == null ? "Đã lưu: " + destination.getFileName() : "");
+            if (!disposed) status.setText(failure == null ? "Đã lưu: " + destination.getFileName() : "");
+            // Reported even after a conversation switch, otherwise the user believes the file was saved.
             if (failure != null) errors.accept(failure);
         }));
     }
