@@ -38,20 +38,37 @@ Chuẩn bị server theo README, mở ba GUI `an`, `binh`, `chi`; mỗi client p
 | --- | --- | --- | --- | --- |
 | P2P | `an` chọn `binh`, gửi một tin; đối chiếu cả ba cửa sổ | Chỉ `an` và `binh` thấy tin, `chi` không thấy | PASS | Đã mở DM; gửi/nhận hai GUI chờ kiểm tra thủ công |
 | Group | Bấm **+** cạnh tên mình, nhập tên, chọn `binh`, **Tạo nhóm**; gửi vào nhóm | Nhóm hiện ở hai thành viên, `chi` không nhận; vẫn còn sau restart | PASS | Đã mở hộp tạo nhóm; hoàn tất tạo/chat qua GUI chờ kiểm tra thủ công |
-| File | Đính kèm → **File**, chọn PDF; `binh` bấm **Tải về**, chọn nơi lưu | Lưu được file gốc, byte khớp; chat vẫn tiếp tục | PASS | Chờ kiểm tra thủ công |
+| File | Đính kèm → **File**, chọn PDF; `binh` bấm **Lưu về máy**, chọn nơi lưu | Lưu được file gốc, byte khớp; trạng thái **Đang lưu…** rồi **Đã lưu: tên file**; chat vẫn tiếp tục | PASS | Chờ kiểm tra thủ công |
 | Emoji | Bấm **😊**, chọn **👍**, gửi | Chèn đúng tại caret và nhận đúng emoji | PASS | **PASS** cho chọn/chèn/gửi/echo |
 | History | Đóng `binh`; `an` gửi DM; mở lại `binh`, chọn `an` | Hiện tin cũ và tin gửi lúc offline, không nhân đôi live/history | PASS | Chờ kiểm tra thủ công qua hai GUI |
 | Image | Đính kèm → **Ảnh**, chọn PNG; bấm thumbnail phía nhận | Thumbnail giữ tỉ lệ, mở được ảnh lớn và lưu ảnh gốc | PASS | Chờ kiểm tra thủ công |
-| Video | Đính kèm → **Video**, chọn MP4 H.264/AAC; phía nhận bấm ▶, tua, tạm dừng | Phát trong khung chat; codec lỗi có thông báo và nút lưu | PASS | Chờ kiểm tra thủ công trên codec thực tế |
-| Sound | Bấm micro, ghi 3 giây, bấm dừng; phía nhận bấm ▶; thử giới hạn 60 giây | Gửi WAV, nghe lại được; giới hạn thời gian đúng; thiếu micro có thông báo | PASS | Chờ kiểm tra thủ công với micro/loa |
+| Video | Đính kèm → **Video**, chọn MP4 H.264/AAC; phía nhận bấm ▶, tua, tạm dừng | Phát trong khung chat; `binh` bấm **Lưu về máy** khi đang tải và sau khi phát, file lưu có SHA256 khớp; codec lỗi có thông báo và nút lưu | PASS | Chờ kiểm tra thủ công |
+| Sound | Bấm micro, ghi 3 giây, bấm dừng; phía nhận bấm ▶; thử giới hạn 60 giây | Gửi WAV, nghe lại được; giới hạn thời gian đúng; thiếu micro có thông báo; **Lưu về máy** lưu đúng WAV, SHA256 khớp | PASS | Chờ kiểm tra thủ công |
 | State | Giữ `an` mở; đăng nhập/đóng `binh` ở cửa sổ thứ hai | Chấm và nhãn đổi online/offline ngay | PASS | Đã thấy offline; chuyển trạng thái hai GUI chờ kiểm tra thủ công |
 | Time | Gửi tin, quan sát giờ dưới bong bóng và vạch ngày | Hiện `HH:mm`, phân ngày; timestamp do server cấp | PASS | **PASS** cho giờ và vạch Hôm nay |
 | Sender | `an` và `binh` cùng gửi vào Phòng chung/nhóm | Tin mình phải, tin người khác trái; tên và avatar đúng người | PASS | Tin mình bên phải đã quan sát; tin người khác chờ kiểm tra thủ công |
 
+## Kiểm tra thủ công nút Lưu về máy
+
+Trạng thái: **chưa chạy**. Chưa có người kiểm tra trên hai tài khoản, nên không dòng nào trong mục này được ghi PASS; kết quả chỉ được điền sau khi thao tác thật được thực hiện.
+
+Chuẩn bị: chạy `run-server.bat`, mở hai GUI bằng `run-gui.bat` (`an` gửi, `binh` nhận). Chuẩn bị một PDF, một MP4, một PNG và một tin nhắn thoại.
+
+1. `an` gửi PDF bằng **Đính kèm → File**; `binh` bấm **Lưu về máy** và chọn nơi lưu. Trạng thái phải chuyển **Đang lưu…** rồi **Đã lưu: tên file**, và nút bị khóa trong lúc lưu.
+2. `an` gửi MP4 bằng **Đính kèm → Video**; `binh` bấm **Lưu về máy** ngay khi bong bóng còn **Đang tải…**. Lưu phải chờ tải xong, không mở tải thứ hai, và file lưu phải đầy đủ.
+3. `an` gửi MP4 bằng **Đính kèm → File**; bong bóng phải phát được. `binh` bấm **Lưu về máy**, rồi thử lưu lại sau khi đã bấm ▶.
+4. `an` gửi PNG bằng **Đính kèm → Ảnh**; `binh` bấm **Lưu về máy** dưới thumbnail.
+5. `an` ghi và gửi một tin nhắn thoại; `binh` bấm **Lưu về máy** dưới bong bóng thoại.
+6. Trên cả hai máy, chạy `certutil -hashfile <đường dẫn tệp> SHA256` cho từng tệp đã lưu và so sánh với bản gốc; giá trị phải trùng nhau.
+7. Nếu tái hiện được lỗi tải, bấm **Thử tải lại**: bong bóng phải tải lại thật (không mở hộp thoại lưu). Nút **Lưu về máy** vẫn phải có mặt.
+8. Đặt tên có dấu tiếng Việt và ký tự không hợp lệ như `:` hoặc `?`; tên gợi ý trong hộp thoại phải được làm sạch, và tên đã lưu phải khớp với tên người dùng chọn.
+
+Ghi kết quả vào cột GUI của từng hàng. Nếu thao tác lỗi, ghi nguyên văn thông báo lỗi và không đổi thành PASS.
+
 ## Giới hạn và lưu ý chạy lại
 
 - File: trên 0 byte đến 25 MB; chunk raw 2048 byte; mọi dòng JSON ≤4096 byte. Có chừa chỗ cho cờ replay lịch sử.
-- Ghi âm: WAV 16 kHz, 16-bit mono, tối đa 60 giây. Video phụ thuộc codec JavaFX của máy; emoji trên máy kiểm thử hiển thị đơn sắc.
+- Ghi âm: WAV 16 kHz, 16-bit mono, tối đa 60 giây. Video và âm thanh giải mã bằng FFmpeg đóng gói sẵn, không phụ thuộc codec JavaFX hay codec của Windows; emoji là ảnh Twemoji màu.
 - Jar được build cho Windows x64. JavaFX có thể in cảnh báo unnamed-module/native-access/Unsafe trên JDK mới; cửa sổ và chat vẫn hoạt động ở lần kiểm tra. Có thể thêm `--enable-native-access=ALL-UNNAMED` khi chạy trên JDK 24+.
 - Không lưu password kiểm thử hay chứng chỉ vào Git. Chỉ dừng các process được tạo cho lần nghiệm thu này; không dừng Java của ứng dụng khác trên máy.
 - Sau nghiệm thu đã đóng cả GUI chạy từ jar và Maven, dừng server kiểm thử; cổng 5000 trống. Dữ liệu phát sinh từ test cũ đã chuyển vào `target/test-artifacts/`; các test hiện dùng thư mục tạm riêng.

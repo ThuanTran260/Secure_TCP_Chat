@@ -81,7 +81,7 @@ Probe JavaCV 1.5.11 / FFmpeg 7.1 trên chính máy này đã giải mã thành c
 
 **Phía gửi (`AttachmentKinds`, `MainView` FileChooser):** thêm `mov` vào nhóm `video`. Bộ lọc chọn file video đổi thành "Video (MP4, MOV)" với `*.mp4`, `*.m4v`, `*.mov`. Không đổi giao thức. *(Quyết định của người viết design, để khớp goal MOV.)*
 - **Gỡ bỏ** nút "▶ Mở bằng trình phát", `openExternally` và `canOpenExternally`, kèm test `MediaBubblesTest` tương ứng.
-- Khi lỗi (FFmpeg không mở được file, file hỏng, codec lạ): hiện "Không phát được video này" kèm thẻ file "Lưu về máy" như cũ. Lỗi giữa chừng lúc phát thì dừng và hiện thông báo đó.
+- Khi lỗi (FFmpeg không mở được file, file hỏng, codec lạ): hiện "Không phát được video này" kèm thẻ file "Lưu về máy" như cũ. Lỗi giữa chừng lúc phát thì dừng và hiện thông báo đó. Nút **Lưu về máy** nằm dưới mọi bong bóng đính kèm, kể cả video/âm thanh phát được và lúc đang tải (xem [acceptance-zalo.md](../../acceptance-zalo.md)).
 
 **Kiểm thử:**
 - Unit test cho phần thuần, không cần FX hay native: quyết định khung hình (hiện / chờ / bỏ theo đồng hồ), tính kích thước thu nhỏ giữ tỉ lệ, và định dạng thời gian.
