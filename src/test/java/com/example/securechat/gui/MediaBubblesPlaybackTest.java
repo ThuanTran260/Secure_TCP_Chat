@@ -12,9 +12,13 @@ import javafx.scene.image.ImageView;
 import javafx.scene.input.MouseButton;
 import javafx.scene.input.MouseEvent;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
@@ -119,6 +123,7 @@ class MediaBubblesPlaybackTest {
     @Test @Timeout(20) void undisplayableImageKeepsOneSaveButton() throws Exception {
         Node bubble = bubble("image", "bad.png", MediaFixtures.garbage(dir));
         waitFor(() -> texts(bubble).contains("Không hiển thị được ảnh này"), 8_000);
+        assertTrue(texts(bubble).contains("📄  bad.png"), texts(bubble).toString());
         assertEquals(1, saveButtonCount(bubble), buttonTexts(bubble).toString());
     }
 
@@ -141,12 +146,23 @@ class MediaBubblesPlaybackTest {
         Node bubble = bubble("video", "clip.mp4", video);
         waitFor(() -> texts(bubble).contains("Không tải được tệp này"), 8_000);
         assertEquals(List.of("Thử tải lại", "Lưu về máy"), buttonTexts(bubble));
+        assertTrue(texts(bubble).contains("📄  clip.mp4"), texts(bubble).toString());
+        assertTrue(texts(bubble).stream().anyMatch(t -> t.endsWith(" KB") || t.endsWith(" MB")), texts(bubble).toString());
         runFx(() -> find(bubble, Button.class).stream().filter(b -> "Thử tải lại".equals(b.getText())).findFirst().orElseThrow().fire());
         waitForControls(bubble);
         assertEquals(2, loads.get());
         assertFalse(texts(bubble).contains("Không tải được tệp này"), texts(bubble).toString());
         assertFalse(buttonTexts(bubble).contains("Thử tải lại"), buttonTexts(bubble).toString());
         assertEquals(1, saveButtonCount(bubble), buttonTexts(bubble).toString());
+    }
+
+    @Test @Timeout(20) void loaderThatThrowsShowsTheFailureState() throws Exception {
+        // MediaCache.get throws straight away for an invalid file id.
+        useSaving(name -> Optional.empty(), message -> { throw new IllegalArgumentException("bad id"); }, IO);
+        Node bubble = bubble("video", "clip.mp4", video);
+        waitFor(() -> texts(bubble).contains("Không tải được tệp này"), 8_000);
+        assertTrue(texts(bubble).contains("📄  clip.mp4"), texts(bubble).toString());
+        assertEquals(List.of("Thử tải lại", "Lưu về máy"), buttonTexts(bubble));
     }
 
     @Test @Timeout(20) void saveDuringLoadWaitsForDownload() throws Exception {
@@ -208,6 +224,7 @@ class MediaBubblesPlaybackTest {
         waitFor(() -> saveStatus(bubble).equals("Đã lưu: clip.mp4"), 5_000);
         assertEquals(-1, Files.mismatch(video, chosen));
         assertEquals(List.of("Video Tết_.mp4"), suggested);
+        assertEquals(List.of(chosen), list(chosen.getParent()));
     }
 
     @Test @Timeout(20) void saveCancelledDoesNothing() throws Exception {
@@ -226,7 +243,8 @@ class MediaBubblesPlaybackTest {
         Node bubble = bubble("file", "clip.mp4", video);
         runFx(() -> saveButton(bubble).fire());
         waitFor(() -> !failures.isEmpty(), 5_000);
-        assertEquals("", saveStatus(bubble));
+        assertEquals("Không lưu được tệp này", saveStatus(bubble));
+        assertTrue(saveStatusShown(bubble));
         assertFalse(saveDisabled(bubble));
         assertEquals(1, failures.size());
     }
@@ -238,7 +256,45 @@ class MediaBubblesPlaybackTest {
         Node bubble = bubble("file", "clip.mp4", video);
         runFx(() -> saveButton(bubble).fire());
         waitFor(() -> !failures.isEmpty(), 5_000);
-        assertEquals("", saveStatus(bubble));
+        assertEquals("Không lưu được tệp này", saveStatus(bubble));
+    }
+
+    @Test @Timeout(20) @EnabledOnOs(OS.WINDOWS) void failedCopyKeepsTheExistingTarget() throws Exception {
+        Path out = Files.createTempDirectory(dir, "out");
+        Path chosen = Files.writeString(out.resolve("clip.mp4"), "old content");
+        Path source = Files.copy(video, Files.createTempDirectory(dir, "src").resolve("clip.mp4"));
+        useSaving(name -> Optional.of(chosen), message -> CompletableFuture.completedFuture(source), IO);
+        Node bubble = bubble("file", "clip.mp4", video);
+        // A Windows byte-range lock lets the copy start but makes reading the source fail.
+        try (FileChannel channel = FileChannel.open(source, StandardOpenOption.READ, StandardOpenOption.WRITE);
+             FileLock lock = channel.lock()) {
+            runFx(() -> saveButton(bubble).fire());
+            waitFor(() -> !failures.isEmpty(), 5_000);
+        }
+        assertTrue(Files.exists(chosen), "the file being overwritten was destroyed");
+        assertEquals("old content", Files.readString(chosen));
+        assertEquals(List.of(chosen), list(out));
+    }
+
+    @Test @Timeout(20) void failedMoveIntoPlaceLeavesNoTemporaryFile() throws Exception {
+        Path out = Files.createTempDirectory(dir, "out");
+        // A non-empty directory can never be replaced by the finished copy.
+        Path chosen = Files.createDirectory(out.resolve("clip.mp4"));
+        Path kept = Files.createFile(chosen.resolve("keep.txt"));
+        useSaving(name -> Optional.of(chosen), this::cached, IO);
+        Node bubble = bubble("file", "clip.mp4", video);
+        runFx(() -> saveButton(bubble).fire());
+        waitFor(() -> !failures.isEmpty(), 5_000);
+        assertEquals(List.of(chosen), list(out));
+        assertEquals(List.of(kept), list(chosen));
+    }
+
+    @Test @Timeout(20) void emptySaveStatusTakesNoSpace() throws Exception {
+        useSaving(name -> Optional.of(dir.resolve("never.mp4")), message -> new CompletableFuture<>(), IO);
+        Node bubble = bubble("file", "clip.mp4", video);
+        assertFalse(saveStatusShown(bubble));
+        runFx(() -> saveButton(bubble).fire());
+        assertTrue(saveStatusShown(bubble));
     }
 
     @Test @Timeout(20) void saveShowsProgressUntilTheDownloadCompletes() throws Exception {
@@ -305,13 +361,19 @@ class MediaBubblesPlaybackTest {
 
     /** Replaces the bubbles under test with one whose save dialog and download are controlled by the test. */
     private void useSaving(MediaBubbles.SaveTarget target, Function<ChatMessage, CompletableFuture<Path>> loader, Executor work) {
-        bubbles = fx(() -> new MediaBubbles(cache, work, null, failures::add, target, loader));
+        bubbles = fx(() -> new MediaBubbles(work, null, failures::add, target, loader));
     }
     private CompletableFuture<Path> cached(ChatMessage message) { return cache.get(null, message.getFileId(), message.getFileName()); }
     private static Button saveButton(Node root) {
         return find(root, Button.class).stream().filter(b -> "save".equals(b.getUserData())).findFirst().orElseThrow();
     }
     private static String saveStatus(Node root) { return fx(() -> find(saveButton(root).getParent(), Label.class).get(0).getText()); }
+    private static boolean saveStatusShown(Node root) {
+        return fx(() -> { Label status = find(saveButton(root).getParent(), Label.class).get(0); return status.isVisible() && status.isManaged(); });
+    }
+    private static List<Path> list(Path directory) throws java.io.IOException {
+        try (var paths = Files.list(directory)) { return paths.toList(); }
+    }
     private static boolean saveDisabled(Node root) { return fx(() -> saveButton(root).isDisabled()); }
 
     private static MouseEvent mouse(EventType<MouseEvent> type) {

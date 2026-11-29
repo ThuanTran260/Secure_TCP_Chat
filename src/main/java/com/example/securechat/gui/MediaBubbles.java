@@ -11,6 +11,7 @@ import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.*;
 import javafx.stage.*;
 import java.io.File;
+import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
@@ -38,10 +39,10 @@ public final class MediaBubbles {
     interface SaveTarget { Optional<Path> choose(String suggestedName); }
 
     public MediaBubbles(ChatClient client, MediaCache cache, Executor work, Window owner, Consumer<Throwable> errors) {
-        this(cache, work, owner, errors, saveDialog(owner), message -> cache.get(client, message.getFileId(), message.getFileName()));
+        this(work, owner, errors, saveDialog(owner), message -> cache.get(client, message.getFileId(), message.getFileName()));
     }
 
-    MediaBubbles(MediaCache cache, Executor work, Window owner, Consumer<Throwable> errors, SaveTarget target,
+    MediaBubbles(Executor work, Window owner, Consumer<Throwable> errors, SaveTarget target,
                  Function<ChatMessage, CompletableFuture<Path>> loader) {
         this.work = work; this.owner = owner; this.errors = errors; this.target = target; this.loader = loader;
     }
@@ -58,7 +59,8 @@ public final class MediaBubbles {
     private void load(VBox box, ChatMessage message) {
         Label loading = new Label("Đang tải " + name(message) + "…"); loading.getStyleClass().add("muted");
         box.getChildren().setAll(loading);
-        loader.apply(message).whenComplete((path, failure) -> Platform.runLater(() -> {
+        // Composing turns an exception thrown by the loader itself into an ordinary load failure.
+        CompletableFuture.completedFuture(message).thenCompose(loader).whenComplete((path, failure) -> Platform.runLater(() -> {
             if (disposed) return;
             if (failure != null) { loadFailed(box, message); return; }
             switch (message.getKind()) {
@@ -73,7 +75,9 @@ public final class MediaBubbles {
     private void loadFailed(VBox box, ChatMessage message) {
         Button retry = new Button("Thử tải lại"); retry.getStyleClass().add("media-action");
         retry.setOnAction(event -> load(box, message));
-        box.getChildren().setAll(new Label("Không tải được tệp này"), retry);
+        box.getChildren().setAll(new Label("Không tải được tệp này"));
+        fileCard(box, message);
+        box.getChildren().add(retry);
     }
 
     private void image(VBox box, ChatMessage message, Path path) {
@@ -88,10 +92,13 @@ public final class MediaBubbles {
             preview.setOnHidden(hidden -> previews.remove(preview)); preview.show();
         });
         box.getChildren().add(view);
-        image.errorProperty().addListener((observable, oldValue, failed) -> {
-            if (failed) { box.getChildren().clear(); box.getChildren().add(new Label("Không hiển thị được ảnh này")); fileCard(box, message); }
-        });
-        if (image.isError()) { box.getChildren().clear(); box.getChildren().add(new Label("Không hiển thị được ảnh này")); }
+        image.errorProperty().addListener((observable, oldValue, failed) -> { if (failed) imageFailed(box, message); });
+        if (image.isError()) imageFailed(box, message);
+    }
+
+    private void imageFailed(VBox box, ChatMessage message) {
+        box.getChildren().setAll(new Label("Không hiển thị được ảnh này"));
+        fileCard(box, message);
     }
 
     private void player(VBox box, ChatMessage message, Path path) {
@@ -155,6 +162,8 @@ public final class MediaBubbles {
     private Node saveRow(ChatMessage message) {
         Button save = new Button("Lưu về máy"); save.getStyleClass().add("media-action"); save.setUserData("save");
         Label status = new Label(); status.getStyleClass().add("muted"); status.setWrapText(true); status.setMaxWidth(310);
+        // An empty label would still reserve a line below every attachment.
+        status.visibleProperty().bind(status.textProperty().isNotEmpty()); status.managedProperty().bind(status.visibleProperty());
         save.setOnAction(event -> save(message, save, status));
         return new VBox(4, save, status);
     }
@@ -168,13 +177,29 @@ public final class MediaBubbles {
         status.setText("Đang lưu…");
         // Composing turns an exception thrown by the loader itself into an ordinary save failure.
         CompletableFuture.completedFuture(message).thenCompose(loader).thenAcceptAsync(path -> {
-            try { Files.copy(path, destination, StandardCopyOption.REPLACE_EXISTING); }
+            try { copyIntoPlace(path, destination); }
             catch (Exception e) { throw new CompletionException(e); }
         }, work).whenComplete((done, failure) -> Platform.runLater(() -> {
-            if (!disposed) { button.setDisable(false); status.setText(failure == null ? "Đã lưu: " + destination.getFileName() : ""); }
+            if (!disposed) {
+                button.setDisable(false);
+                status.setText(failure == null ? "Đã lưu: " + destination.getFileName() : "Không lưu được tệp này");
+            }
             // Reported even after a conversation switch, otherwise the user believes the file was saved.
             if (failure != null) errors.accept(failure);
         }));
+    }
+
+    /** Copies beside the destination first, so a failed copy never leaves a truncated file at the chosen path. */
+    private static void copyIntoPlace(Path source, Path destination) throws IOException {
+        Path part = destination.resolveSibling(UUID.randomUUID() + ".part");
+        try {
+            Files.copy(source, part);
+            try { Files.move(part, destination, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING); }
+            catch (AtomicMoveNotSupportedException e) { Files.move(part, destination, StandardCopyOption.REPLACE_EXISTING); }
+        } finally {
+            // Best effort: a cleanup problem must not hide why the save failed.
+            try { Files.deleteIfExists(part); } catch (IOException ignored) { }
+        }
     }
 
     private static SaveTarget saveDialog(Window owner) {
