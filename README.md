@@ -151,9 +151,9 @@ Nhập **Máy chủ**, **Cổng**, đường dẫn **Chứng chỉ server**, **T
 - Cột trái có **Phòng chung**, người dùng và nhóm. Chọn một người để chat riêng; nút **+** cạnh tên mình mở hộp **Tạo nhóm**.
 - Chọn hội thoại để nạp tối đa 50 tin gần nhất từ server, kể cả tin gửi khi mình offline. Tin mới có số chưa đọc; chấm xanh/xám thể hiện online/offline.
 - Nhập tin rồi Enter hoặc **Gửi**. Nút **😊** chèn emoji tại vị trí con trỏ.
-- Nút đính kèm **+** cạnh ô nhập chọn **Ảnh**, **Video** hoặc **File**. File tối đa **25 MB**, không gửi file rỗng. Bấm ảnh để xem lớn. Mọi bong bóng đính kèm (ảnh, video, âm thanh, file) đều có nút **Lưu về máy** để lưu bản gốc, kể cả khi đang tải hoặc tải lỗi; khi lưu, trạng thái hiện **Đang lưu…** rồi **Đã lưu: tên file**.
+- Nút đính kèm **+** cạnh ô nhập chọn **Ảnh**, **Video** hoặc **File**. File tối đa **25 MB**, không gửi file rỗng. Bấm ảnh để xem lớn. Mọi bong bóng đính kèm (ảnh, video, âm thanh, file) đều có nút **Lưu về máy** để lưu bản gốc, kể cả khi đang tải hoặc tải lỗi; khi lưu, trạng thái hiện **Đang lưu…** rồi **Đã lưu: tên file**, hoặc **Không lưu được tệp này** nếu lỗi (tệp cũ ở nơi lưu được giữ nguyên).
 - Bấm micro để bắt đầu ghi, bấm lần nữa để gửi tin nhắn thoại. Ghi tối đa **60 giây**, WAV PCM 16 kHz, 16-bit mono; cần micro khả dụng.
-- Video (**MP4, M4V, MOV**) và âm thanh phát ngay trong khung chat (xem mục **Video/âm thanh** bên dưới). Tệp không giải mã được sẽ hiện thông báo cùng nút **Lưu về máy**. Nếu tải lỗi, bong bóng hiện **Không tải được tệp này** với nút **Thử tải lại** (tải lại thật, không mở hộp thoại lưu). Emoji trong bảng chọn 😊 hiển thị bằng ảnh màu Twemoji; emoji khác hiển thị theo font, có thể đơn sắc.
+- Video (**MP4, M4V, MOV**) và âm thanh phát ngay trong khung chat (xem mục **Video/âm thanh** bên dưới). Tệp không giải mã được sẽ hiện thông báo cùng nút **Lưu về máy**. Nếu tải lỗi, bong bóng hiện **Không tải được tệp này**, tên và dung lượng tệp, cùng nút **Thử tải lại** (tải lại thật, không mở hộp thoại lưu). Emoji trong bảng chọn 😊 hiển thị bằng ảnh màu Twemoji; emoji khác hiển thị theo font, có thể đơn sắc.
 
 ### Video/âm thanh
 
