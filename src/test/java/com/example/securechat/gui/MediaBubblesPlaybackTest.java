@@ -165,6 +165,16 @@ class MediaBubblesPlaybackTest {
         assertEquals(1, failures.size());
     }
 
+    @Test @Timeout(20) void saveReportsALoaderThatThrows() throws Exception {
+        Path chosen = Files.createTempDirectory(dir, "out").resolve("clip.mp4");
+        // MediaCache.get throws straight away for an invalid file id.
+        useSaving(name -> Optional.of(chosen), message -> { throw new IllegalArgumentException("bad id"); }, IO);
+        Node bubble = bubble("file", "clip.mp4", video);
+        runFx(() -> saveButton(bubble).fire());
+        waitFor(() -> !failures.isEmpty(), 5_000);
+        assertEquals("", saveStatus(bubble));
+    }
+
     @Test @Timeout(20) void saveShowsProgressUntilTheDownloadCompletes() throws Exception {
         Path chosen = Files.createTempDirectory(dir, "out").resolve("clip.mp4");
         CompletableFuture<Path> download = new CompletableFuture<>();

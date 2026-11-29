@@ -155,7 +155,8 @@ public final class MediaBubbles {
         if (chosen.isEmpty()) return;
         Path destination = chosen.get();
         status.setText("Đang lưu…");
-        loader.apply(message).thenAcceptAsync(path -> {
+        // Composing turns an exception thrown by the loader itself into an ordinary save failure.
+        CompletableFuture.completedFuture(message).thenCompose(loader).thenAcceptAsync(path -> {
             try { Files.copy(path, destination, StandardCopyOption.REPLACE_EXISTING); }
             catch (Exception e) { throw new CompletionException(e); }
         }, work).whenComplete((done, failure) -> Platform.runLater(() -> {
