@@ -68,7 +68,7 @@ Ghi kết quả vào cột GUI của từng hàng. Nếu thao tác lỗi, ghi ng
 ## Giới hạn và lưu ý chạy lại
 
 - File: trên 0 byte đến 25 MB; chunk raw 2048 byte; mọi dòng JSON ≤4096 byte. Có chừa chỗ cho cờ replay lịch sử.
-- Ghi âm: WAV 16 kHz, 16-bit mono, tối đa 60 giây. Video và âm thanh giải mã bằng FFmpeg đóng gói sẵn, không phụ thuộc codec JavaFX hay codec của Windows; emoji là ảnh Twemoji màu.
+- Ghi âm: WAV 16 kHz, 16-bit mono, tối đa 60 giây. Video và âm thanh giải mã bằng FFmpeg đóng gói sẵn, không phụ thuộc codec JavaFX hay codec của Windows; emoji trong bảng chọn 😊 hiển thị bằng ảnh màu Twemoji; emoji khác hiển thị theo font, có thể đơn sắc.
 - Jar được build cho Windows x64. JavaFX có thể in cảnh báo unnamed-module/native-access/Unsafe trên JDK mới; cửa sổ và chat vẫn hoạt động ở lần kiểm tra. Có thể thêm `--enable-native-access=ALL-UNNAMED` khi chạy trên JDK 24+.
 - Không lưu password kiểm thử hay chứng chỉ vào Git. Chỉ dừng các process được tạo cho lần nghiệm thu này; không dừng Java của ứng dụng khác trên máy.
 - Sau nghiệm thu đã đóng cả GUI chạy từ jar và Maven, dừng server kiểm thử; cổng 5000 trống. Dữ liệu phát sinh từ test cũ đã chuyển vào `target/test-artifacts/`; các test hiện dùng thư mục tạm riêng.
