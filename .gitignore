@@ -11,3 +11,5 @@ dependency-reduced-pom.xml
 logs/
 *.log
 data/
+/secure-tcp-chat.jar
+/client.properties
