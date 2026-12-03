@@ -1,6 +1,7 @@
 package com.example.securechat.gui;
 
 import com.example.securechat.client.ChatClient;
+import com.example.securechat.client.ClientConfig;
 import javafx.application.Application;
 import javafx.application.Platform;
 import javafx.scene.Scene;
@@ -19,7 +20,8 @@ public final class ChatApp extends Application {
     @Override public void start(Stage stage) {
         VideoPlayer.preload();
         stage.setTitle("Secure Chat");
-        loginView = new LoginView(work, (connected, username) -> {
+        ClientConfig config = ClientConfig.fromArgs(getParameters().getRaw());
+        loginView = new LoginView(work, config, (connected, username) -> {
             if (stopped) { closeInBackground(connected); return; }
             client = connected;
             mainView = new MainView(connected, username, work);
