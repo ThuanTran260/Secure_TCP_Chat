@@ -100,8 +100,9 @@ public final class ChatClient implements AutoCloseable {
      * ignoring any other message that arrives first. Call before {@link #startReceiving}.
      */
     public ChatMessage login(String username, char[] password) throws IOException {
+        SSLSocket s = requireSocket();
         writeLine(JsonCodec.encode(ChatMessage.login(username, password)));
-        return awaitResult(MessageType.LOGIN_RESULT);
+        return awaitResult(s, MessageType.LOGIN_RESULT, "Login timed out");
     }
 
     /**
@@ -110,19 +111,22 @@ public final class ChatClient implements AutoCloseable {
      * {@link #startReceiving}.
      */
     public ChatMessage register(String username, char[] password) throws IOException {
+        SSLSocket s = requireSocket();
         writeLine(JsonCodec.encode(ChatMessage.register(username, password)));
-        return awaitResult(MessageType.REGISTER_RESULT);
+        return awaitResult(s, MessageType.REGISTER_RESULT, "Register timed out");
     }
 
-    /** Reads lines until a message of {@code expected} type arrives; fails after {@link #LOGIN_TIMEOUT_MS}. */
-    private ChatMessage awaitResult(MessageType expected) throws IOException {
-        SSLSocket s = requireSocket();
+    /**
+     * Reads lines until a message of {@code expected} type arrives. Fails after {@link #LOGIN_TIMEOUT_MS}
+     * with {@code timeoutMessage}, which reaches users through {@code getMessage()}, so it must stay stable.
+     */
+    private ChatMessage awaitResult(SSLSocket s, MessageType expected, String timeoutMessage) throws IOException {
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(LOGIN_TIMEOUT_MS);
         try {
             while (true) {
                 long remainingMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
                 if (remainingMs <= 0) {
-                    throw new SocketTimeoutException("Request timed out");
+                    throw new SocketTimeoutException(timeoutMessage);
                 }
                 s.setSoTimeout((int) remainingMs);
                 String line = reader.readLine();
