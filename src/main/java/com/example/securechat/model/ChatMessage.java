@@ -52,6 +52,22 @@ public final class ChatMessage {
         return m;
     }
 
+    /** Account creation request; same fields as {@link #login}. */
+    public static ChatMessage register(String username, char[] password) {
+        ChatMessage m = new ChatMessage(MessageType.REGISTER);
+        m.username = username;
+        m.password = password == null ? null : new String(password);
+        return m;
+    }
+
+    public static ChatMessage registerResult(boolean success, Integer clientId, String content) {
+        ChatMessage m = new ChatMessage(MessageType.REGISTER_RESULT);
+        m.success = success;
+        m.clientId = clientId;
+        m.content = content;
+        return m;
+    }
+
     /** Client-to-server chat text. */
     public static ChatMessage message(String content) {
         ChatMessage m = new ChatMessage(MessageType.MESSAGE);

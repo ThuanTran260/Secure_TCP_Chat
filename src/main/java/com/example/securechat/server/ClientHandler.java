@@ -2,6 +2,7 @@ package com.example.securechat.server;
 
 import static com.example.securechat.server.ChatServer.LOG;
 
+import com.example.securechat.common.AccountRules;
 import com.example.securechat.common.LineReader;
 import com.example.securechat.common.MessageTooLargeException;
 import com.example.securechat.common.Protocol;
@@ -28,6 +29,16 @@ final class ClientHandler implements Runnable {
     static final String LOGIN_BAD_CREDENTIALS = "Username hoặc Password không đúng";
     static final String LOGIN_ALREADY_ONLINE = "Tài khoản đang online";
     static final String LOGIN_THROTTLED = "Đăng nhập sai quá nhiều lần, thử lại sau";
+
+    static final String REGISTER_INVALID_USERNAME = AccountRules.INVALID_USERNAME_MESSAGE;
+    static final String REGISTER_WEAK_PASSWORD = AccountRules.WEAK_PASSWORD_MESSAGE;
+    static final String REGISTER_TAKEN = "Tên đăng nhập đã tồn tại";
+    static final String REGISTER_THROTTLED = "Đăng ký quá nhiều lần, thử lại sau";
+    static final String REGISTER_FULL = "Máy chủ đã đủ số tài khoản tối đa";
+    static final String REGISTER_FAILED = "Không lưu được tài khoản, thử lại sau";
+
+    /** Register throttle key: one bucket per IP; '*' can never appear in a valid username. */
+    private static final String REGISTER_THROTTLE_KEY = "*register*";
 
     private final ChatServer server;
     private final int id;
@@ -140,10 +151,14 @@ final class ClientHandler implements Runnable {
 
     /** Returns null to keep reading, or the reason to close the connection. */
     private String handleUnauthenticated(ClientSession session, ChatMessage message) throws IOException {
-        if (message.messageType().orElse(null) != MessageType.LOGIN) {
-            return session.send(ChatMessage.error("NOT_AUTHENTICATED")) ? null : ChatServer.REASON_SEND_QUEUE_FULL;
+        MessageType type = message.messageType().orElse(null);
+        if (type == MessageType.LOGIN) {
+            return handleLogin(session, message);
         }
-        return handleLogin(session, message);
+        if (type == MessageType.REGISTER) {
+            return handleRegister(session, message);
+        }
+        return session.send(ChatMessage.error("NOT_AUTHENTICATED")) ? null : ChatServer.REASON_SEND_QUEUE_FULL;
     }
 
     private String handleLogin(ClientSession session, ChatMessage message) throws IOException {
@@ -177,26 +192,100 @@ final class ClientHandler implements Runnable {
             return "username already online";
         }
 
-        claimedUsername = username;
         throttle.recordSuccess(ip, username);
-        // login_result is queued before the session becomes visible to broadcasts, otherwise another
+        return completeLogin(session, username, ChatMessage.loginResult(true, id, null), false);
+    }
+
+    /**
+     * Creates an account and logs the connection into it. Every attempt counts against the per-IP
+     * register throttle; every failure replies, logs without username or password, and closes.
+     */
+    private String handleRegister(ClientSession session, ChatMessage message) throws IOException {
+        LoginThrottle throttle = server.options().registerThrottle();
+        if (throttle.isLocked(ip, REGISTER_THROTTLE_KEY)) {
+            message.setPassword(null);
+            return rejectRegister(session, "throttled", REGISTER_THROTTLED);
+        }
+        throttle.recordFailure(ip, REGISTER_THROTTLE_KEY);
+
+        String username = UserStore.normalize(message.getUsername());
+        char[] password = message.getPassword() == null ? null : message.getPassword().toCharArray();
+        String encoded;
+        try {
+            if (!AccountRules.validUsername(username)) {
+                return rejectRegister(session, "invalid username", REGISTER_INVALID_USERNAME);
+            }
+            if (!AccountRules.validPassword(password)) {
+                return rejectRegister(session, "weak password", REGISTER_WEAK_PASSWORD);
+            }
+            // Hashed before touching the store, so the slow PBKDF2 never runs under its lock.
+            encoded = PasswordHasher.hash(password, server.users().hashIterations());
+        } finally {
+            if (password != null) {
+                Arrays.fill(password, '\0');
+            }
+            message.setPassword(null);
+        }
+
+        switch (server.users().register(username, encoded)) {
+            case TAKEN:
+                return rejectRegister(session, "taken", REGISTER_TAKEN);
+            case FULL:
+                return rejectRegister(session, "full", REGISTER_FULL);
+            case FAILED:
+                // UserStore already logged the exception type.
+                return rejectRegister(session, "save failed", REGISTER_FAILED);
+            case CREATED:
+            default:
+                break;
+        }
+        if (!server.registry().tryClaimUsername(username, id)) {
+            // Only possible if another connection logged into the brand-new account first.
+            return rejectRegister(session, "save failed", REGISTER_FAILED);
+        }
+        LOG.info("[PASS] Registered: client " + id);
+        return completeLogin(session, username, ChatMessage.registerResult(true, id, null), true);
+    }
+
+    private String rejectRegister(ClientSession session, String why, String content) {
+        LOG.warning("[BLOCK] Register rejected (" + why + "): client " + id);
+        session.send(ChatMessage.registerResult(false, null, content));
+        return "register failed";
+    }
+
+    /**
+     * Turns a connection whose username is already claimed into an authenticated session: sends
+     * {@code result}, the roster and group list, then announces the user. A {@code newAccount}
+     * also broadcasts the roster first, because everyone else's member list has changed.
+     */
+    private String completeLogin(ClientSession session, String username, ChatMessage result, boolean newAccount)
+            throws IOException {
+        claimedUsername = username;
+        // The result is queued before the session becomes visible to broadcasts, otherwise another
         // client's join notice could reach this client ahead of its own login_result.
-        if (!session.send(ChatMessage.loginResult(true, id, null))) {
+        if (!session.send(result)) {
             return ChatServer.REASON_SEND_QUEUE_FULL;
         }
         session.markAuthenticated(username);
         socket.setSoTimeout(0);
-        ChatMessage roster = ChatMessage.userList(server.users().usernames(), server.registry().authenticatedSnapshot()
-                .stream().map(ClientSession::username).sorted().toList());
-        if (!sendChecked(session, roster)) return ChatServer.REASON_SEND_QUEUE_FULL;
+        if (!sendChecked(session, roster())) return ChatServer.REASON_SEND_QUEUE_FULL;
         for (GroupStore.Group group : server.groups().groupsOf(username)) {
             if (!sendChecked(session, ChatMessage.groupInfo(group.id(), group.name(), group.members()))) {
                 return ChatServer.REASON_SEND_QUEUE_FULL;
             }
         }
+        if (newAccount) {
+            // Everyone's member list gained an entry; this session receives a duplicate, which is harmless.
+            server.broadcast(roster());
+        }
         server.broadcast(ChatMessage.presence(username, true));
         server.broadcast(ChatMessage.system(username + " đã tham gia"));
         return null;
+    }
+
+    private ChatMessage roster() {
+        return ChatMessage.userList(server.users().usernames(), server.registry().authenticatedSnapshot()
+                .stream().map(ClientSession::username).sorted().toList());
     }
 
     /** Routes one message of an authenticated session. Returns null to keep reading, or the close reason. */
@@ -221,6 +310,8 @@ final class ClientHandler implements Runnable {
             case FILE_GET:
                 server.fileTransfers().onGet(session, message); return null;
             case LOGIN:
+            case REGISTER:
+                message.setPassword(null);
                 return reply(session, "ALREADY_AUTHENTICATED");
             case DISCONNECT:
                 return "client requested";

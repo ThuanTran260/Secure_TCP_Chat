@@ -34,6 +34,11 @@ public final class LoginThrottle {
         return new LoginThrottle(Clock.systemUTC(), 5, Duration.ofMinutes(5), Duration.ofSeconds(60));
     }
 
+    /** Registration limit: 5 attempts per IP in 10 minutes lock that IP for 10 minutes. */
+    public static LoginThrottle registerDefaults() {
+        return new LoginThrottle(Clock.systemUTC(), 5, Duration.ofMinutes(10), Duration.ofMinutes(10));
+    }
+
     public boolean isLocked(String ip, String username) {
         Instant now = clock.instant();
         boolean[] locked = {false};
