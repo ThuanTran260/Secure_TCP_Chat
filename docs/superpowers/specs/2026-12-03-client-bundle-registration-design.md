@@ -204,6 +204,7 @@ Task 6 của `2026-11-26-slide-gap-fixes.md` (dò IP mặc định, xác nhận,
 ## Đã chốt với người dùng (2026-12-03)
 - Giữ `config/users.properties` như hiện tại (track trong git, không file mẫu).
 - Máy client = zip repo (có sẵn `connect.bat`) + 2 file gửi riêng: jar và `server.crt`. Không có `dist\`.
+- Giới hạn 80 tài khoản là đủ.
 
 ## Câu hỏi mở
-1. Giới hạn 80 tài khoản có đủ cho lớp/buổi demo không? Nếu cần nhiều hơn, phải đổi `user_list` (chia nhiều dòng), là thay đổi giao thức lớn hơn thiết kế này.
+Không còn.
