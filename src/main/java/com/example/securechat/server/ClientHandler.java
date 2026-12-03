@@ -256,7 +256,7 @@ final class ClientHandler implements Runnable {
         members.add(session.username());
         for (String member : message.getMembers()) {
             String user = UserStore.normalize(member);
-            if (!server.users().usernames().contains(user)) return reply(session, "INVALID_GROUP");
+            if (!server.users().exists(user)) return reply(session, "INVALID_GROUP");
             members.add(user);
         }
         List<String> membership = List.copyOf(members);

@@ -166,7 +166,7 @@ public final class ChatServer {
         if (ConversationIds.isLobby(conversationId)) return true;
         if (ConversationIds.isDm(conversationId)) {
             List<String> members = ConversationIds.dmMembers(conversationId);
-            return members.contains(username) && users.usernames().containsAll(members);
+            return members.contains(username) && members.stream().allMatch(users::exists);
         }
         return ConversationIds.isGroup(conversationId)
                 && groups.find(conversationId).map(g -> g.members().contains(username)).orElse(false);
