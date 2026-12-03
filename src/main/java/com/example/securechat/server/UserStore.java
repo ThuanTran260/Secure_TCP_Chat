@@ -107,6 +107,9 @@ public final class UserStore {
                 try {
                     write(next);
                 } catch (IOException e) {
+                    // Only the exception type and message; never the hash or a password.
+                    ChatServer.LOG.warning("Account file write failed: "
+                            + e.getClass().getSimpleName() + ": " + e.getMessage());
                     return RegisterOutcome.FAILED;
                 }
             }

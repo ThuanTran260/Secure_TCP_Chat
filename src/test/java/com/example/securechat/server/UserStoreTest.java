@@ -1,5 +1,6 @@
 package com.example.securechat.server;
 
+import com.example.securechat.testsupport.LogCapture;
 import com.example.securechat.testsupport.TestUsers;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -72,7 +73,16 @@ class UserStoreTest {
         Files.delete(f);
         Files.createDirectory(f);
         Files.writeString(f.resolve("block"), "x");
-        assertEquals(UserStore.RegisterOutcome.FAILED, store.register("dung", hash("Dung@123")));
+        String encoded = hash("Dung@123");
+        LogCapture logs = LogCapture.attach(ChatServer.LOG);
+        try {
+            assertEquals(UserStore.RegisterOutcome.FAILED, store.register("dung", encoded));
+            assertTrue(logs.contains("Account file write failed"), logs.messages().toString());
+            assertTrue(logs.messages().stream().noneMatch(m -> m.contains(encoded) || m.contains("Dung@123")),
+                    logs.messages().toString());
+        } finally {
+            logs.detach();
+        }
         assertFalse(store.exists("dung"));
         try (Stream<Path> s = Files.list(dir)) {
             assertTrue(s.noneMatch(p -> p.toString().endsWith(".tmp")));
