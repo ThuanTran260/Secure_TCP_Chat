@@ -100,14 +100,29 @@ public final class ChatClient implements AutoCloseable {
      * ignoring any other message that arrives first. Call before {@link #startReceiving}.
      */
     public ChatMessage login(String username, char[] password) throws IOException {
-        SSLSocket s = requireSocket();
         writeLine(JsonCodec.encode(ChatMessage.login(username, password)));
+        return awaitResult(MessageType.LOGIN_RESULT);
+    }
+
+    /**
+     * Sends the registration request and synchronously waits (up to 10 s) for {@code register_result},
+     * ignoring any other message that arrives first. Same contract as {@link #login}; call before
+     * {@link #startReceiving}.
+     */
+    public ChatMessage register(String username, char[] password) throws IOException {
+        writeLine(JsonCodec.encode(ChatMessage.register(username, password)));
+        return awaitResult(MessageType.REGISTER_RESULT);
+    }
+
+    /** Reads lines until a message of {@code expected} type arrives; fails after {@link #LOGIN_TIMEOUT_MS}. */
+    private ChatMessage awaitResult(MessageType expected) throws IOException {
+        SSLSocket s = requireSocket();
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(LOGIN_TIMEOUT_MS);
         try {
             while (true) {
                 long remainingMs = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
                 if (remainingMs <= 0) {
-                    throw new SocketTimeoutException("Login timed out");
+                    throw new SocketTimeoutException("Request timed out");
                 }
                 s.setSoTimeout((int) remainingMs);
                 String line = reader.readLine();
@@ -120,7 +135,7 @@ public final class ChatClient implements AutoCloseable {
                 } catch (InvalidMessageException e) {
                     continue;
                 }
-                if (m.messageType().orElse(null) == MessageType.LOGIN_RESULT) {
+                if (m.messageType().orElse(null) == expected) {
                     return m;
                 }
             }

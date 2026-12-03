@@ -173,4 +173,11 @@ class ChatClientExtTest {
             assertEquals("sau tin quá dài", an.awaitType("message").getContent());
         }
     }
+
+    @Test void registerWaitsForRegisterResult() throws Exception {
+        try (ControlledTlsServer server = new ControlledTlsServer(); ChatClient client = new ChatClient(TestTls.client())) {
+            client.connect("localhost", server.port(), Protocol.CONNECT_TIMEOUT_MS);
+            assertTrue(client.register("dung", "Dung@123".toCharArray()).getSuccess());
+        }
+    }
 }
