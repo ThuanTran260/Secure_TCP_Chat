@@ -95,19 +95,32 @@ Khởi động lại server để nạp user mới.
 
 ## 8. Chạy qua LAN
 
-1. Tạo chứng chỉ có thêm IP LAN của máy chạy server (client kiểm tra hostname nên IP phải nằm trong SAN):
-   ```powershell
-   ./scripts/gen-certs.ps1 -AddIp 192.168.1.50
-   ```
-2. Mở firewall cho TCP 5000 trên máy server (cần quyền Administrator):
+Client kiểm tra hostname, nên IP LAN của máy chủ phải nằm trong SAN (Subject Alternative Name, danh sách tên/IP hợp lệ) của chứng chỉ. `setup.bat` lo việc này.
+
+**Máy chủ:**
+
+1. Bấm đúp `setup.bat`. Script dò IP LAN (Enter để dùng, hoặc gõ IP khác), tạo chứng chỉ có IP đó (hỏi mật khẩu keystore, hãy nhớ), build jar, rồi in đường dẫn 2 file cần gửi: `target\secure-tcp-chat.jar` và `certificates\client\server.crt`.
+2. Mở firewall cho TCP 5000 (cần quyền Administrator):
    ```powershell
    New-NetFirewallRule -DisplayName "Secure Chat 5000" -Direction Inbound -Protocol TCP -LocalPort 5000 -Action Allow
    ```
-3. Chạy server như mục 4.
-4. Trên máy client, **chỉ copy `server.crt`** (không bao giờ copy `server.p12`), rồi chạy:
-   ```powershell
-   java -cp secure-tcp-chat.jar com.example.securechat.client.ClientMain 192.168.1.50 5000 --cert server.crt
-   ```
+3. Bấm đúp `run-server.bat`, nhập mật khẩu keystore.
+
+**Máy client:**
+
+1. Tải zip repo (GitHub: *Code → Download ZIP*) và giải nén; cài Java 17 trở lên (ví dụ Eclipse Temurin 17).
+2. Đặt 2 file nhận từ máy chủ (`secure-tcp-chat.jar`, `server.crt`) cạnh `connect.bat`.
+3. Bấm đúp `connect.bat`, gõ IP máy chủ. Script kiểm tra kết nối TLS, nhớ IP vào `client.properties`, rồi mở giao diện chat đã khóa vào máy chủ đó.
+
+Chỉ gửi `server.crt` (khóa công khai); **không bao giờ** gửi `server.p12` hay mật khẩu keystore.
+
+**Khi IP máy chủ thay đổi:** chạy lại `setup.bat` trên máy chủ (tạo lại chứng chỉ, đặt mật khẩu keystore mới), gửi lại `server.crt` mới cho mỗi máy client (jar chỉ cần gửi lại khi code đổi). Máy client thay file cạnh `connect.bat`, chạy `connect.bat` và gõ IP mới. Nên đặt IP tĩnh hoặc DHCP reservation (router luôn cấp cùng IP) cho máy chủ để tránh việc này.
+
+Client console vẫn dùng được qua LAN: `java -cp secure-tcp-chat.jar com.example.securechat.client.ClientMain <IP máy chủ> 5000 --cert server.crt`.
+
+### Đăng ký tài khoản
+
+Trên màn hình đăng nhập của giao diện, chọn **Chưa có tài khoản? Đăng ký**. Quy tắc: tên đăng nhập 2–20 ký tự `a-z`, `0-9`, `_` (khoảng trắng đầu/cuối bị bỏ, chữ hoa thành chữ thường); mật khẩu 6–128 ký tự; tối đa 80 tài khoản; mỗi IP thử đăng ký tối đa 5 lần trong 10 phút, quá thì bị khóa 10 phút. Tài khoản mới được lưu (hash PBKDF2) vào `config/users.properties` trên máy chủ và vẫn dùng được sau khi khởi động lại. Muốn xóa các tài khoản đã tạo khi demo và trả file về 3 tài khoản mẫu: `git checkout -- config/users.properties`.
 
 ## 9. Kiểm thử
 

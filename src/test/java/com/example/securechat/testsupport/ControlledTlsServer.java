@@ -47,6 +47,9 @@ public final class ControlledTlsServer implements AutoCloseable {
                 if ("login".equals(request.getType())) {
                     socket.getOutputStream().write(Protocol.frame(JsonCodec.encode(ChatMessage.loginResult(true, 1, null))));
                     socket.getOutputStream().flush();
+                } else if ("register".equals(request.getType())) {
+                    socket.getOutputStream().write(Protocol.frame(JsonCodec.encode(ChatMessage.registerResult(true, 1, null))));
+                    socket.getOutputStream().flush();
                 } else {
                     requests.add(request);
                     if ("disconnect".equals(request.getType())) return;

@@ -6,6 +6,8 @@ import java.util.Optional;
 public enum MessageType {
     LOGIN("login"),
     LOGIN_RESULT("login_result"),
+    REGISTER("register"),
+    REGISTER_RESULT("register_result"),
     MESSAGE("message"),
     SYSTEM("system"),
     USER_LEFT("user_left"),

@@ -117,7 +117,7 @@ Intentional differences (no work): single Maven project vs two projects (slides 
 - [ ] Step 4: Run full tests → PASS.
 - [ ] Step 5: Commit `feat: log broadcasts and certificate validation failures`.
 
-### Task 6: `setup.bat` adds LAN IP to certificate SAN
+### Task 6: `setup.bat` adds LAN IP to certificate SAN (superseded by docs/superpowers/plans/2026-12-03-client-bundle-registration.md Task 8)
 
 **Files:**
 - Modify: `setup.bat`, `README.md` (LAN section)

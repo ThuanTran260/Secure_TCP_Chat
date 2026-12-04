@@ -14,12 +14,18 @@ import java.util.Objects;
  * @param loginTimeout      how long a TLS-connected client may stay unauthenticated
  * @param sendQueueCapacity maximum queued outbound messages per client before it is dropped
  * @param throttle          failed-login limiter shared by all connections
+ * @param registerThrottle  per-IP limiter for {@code register} attempts, shared by all connections
  * @param dataDir           persistent history, group, and attachment directory
  */
-public record ServerOptions(Duration loginTimeout, int sendQueueCapacity, LoginThrottle throttle, Path dataDir) {
+public record ServerOptions(Duration loginTimeout, int sendQueueCapacity, LoginThrottle throttle,
+                            LoginThrottle registerThrottle, Path dataDir) {
 
     public ServerOptions(Duration loginTimeout, int sendQueueCapacity, LoginThrottle throttle) {
         this(loginTimeout, sendQueueCapacity, throttle, temporaryDataDir());
+    }
+
+    public ServerOptions(Duration loginTimeout, int sendQueueCapacity, LoginThrottle throttle, Path dataDir) {
+        this(loginTimeout, sendQueueCapacity, throttle, LoginThrottle.registerDefaults(), dataDir);
     }
 
     private static Path temporaryDataDir() {
@@ -30,6 +36,7 @@ public record ServerOptions(Duration loginTimeout, int sendQueueCapacity, LoginT
     public ServerOptions {
         Objects.requireNonNull(loginTimeout, "loginTimeout");
         Objects.requireNonNull(throttle, "throttle");
+        Objects.requireNonNull(registerThrottle, "registerThrottle");
         Objects.requireNonNull(dataDir, "dataDir");
         if (loginTimeout.isZero() || loginTimeout.isNegative()) {
             throw new IllegalArgumentException("loginTimeout must be positive");
