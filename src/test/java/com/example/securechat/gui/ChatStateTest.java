@@ -77,6 +77,24 @@ class ChatStateTest {
         assertEquals("Bình Mới", state.conversations().stream()
                 .filter(c -> c.id().equals("dm:an:binh")).findFirst().orElseThrow().title());
     }
+    @Test void profileOfNonFriendNamesThemWithoutCreatingADm() {
+        ChatState state = new ChatState("an");
+        int[] notified = {0};
+        state.addListener(() -> notified[0]++);
+        state.apply(ChatMessage.profile("chi", "Chi Lê", "av2"));
+        assertEquals("Chi Lê", state.displayName("chi"));
+        assertEquals("av2", state.person("chi").orElseThrow().avatarFileId());
+        assertEquals("none", state.person("chi").orElseThrow().relation());
+        // Only the lobby exists: a stranger's profile must not open a DM or show up as a friend or request.
+        assertEquals(1, state.conversations().size());
+        assertTrue(state.friends().isEmpty());
+        assertEquals(1, notified[0]);
+        // A later update from the same stranger keeps replacing the stored profile.
+        state.apply(ChatMessage.profile("chi", "Chi Mới", null));
+        assertEquals("Chi Mới", state.displayName("chi"));
+        assertNull(state.person("chi").orElseThrow().avatarFileId());
+        assertEquals(1, state.conversations().size());
+    }
     @Test void ownProfileIsStoredAndNotAFriend() {
         ChatState state = new ChatState("an");
         state.apply(ChatMessage.profile("an", "An Nguyễn", "me1"));
@@ -105,6 +123,30 @@ class ChatStateTest {
         state.apply(ChatMessage.searchEnd("c"));
         assertEquals(List.of("chi", "dung"), state.searchResults().stream().map(ChatState.Person::username).toList());
         state.apply(ChatMessage.searchEnd("zzz"));
+        assertTrue(state.searchResults().isEmpty());
+    }
+    @Test void clearSearchResultsDropsPublishedAndPendingRows() {
+        ChatState state = new ChatState("an");
+        state.apply(ChatMessage.searchResult("binh", "Bình", null, "none"));
+        state.apply(ChatMessage.searchEnd("b"));
+        state.apply(ChatMessage.searchResult("chi", "Chi", null, "none"));
+        int[] notified = {0};
+        state.addListener(() -> notified[0]++);
+        state.clearSearchResults();
+        assertTrue(state.searchResults().isEmpty());
+        assertEquals(1, notified[0]);
+        // The half-received cycle was dropped too: the next result list starts clean.
+        state.apply(ChatMessage.searchResult("dung", "Dũng", null, "none"));
+        state.apply(ChatMessage.searchEnd("d"));
+        assertEquals(List.of("dung"), state.searchResults().stream().map(ChatState.Person::username).toList());
+    }
+    @Test void invalidQueryErrorClearsSearchResults() {
+        ChatState state = new ChatState("an");
+        state.apply(ChatMessage.searchResult("binh", "Bình", null, "none"));
+        state.apply(ChatMessage.searchEnd("b"));
+        state.apply(ChatMessage.error("NOT_FRIENDS"));
+        assertEquals(1, state.searchResults().size(), "other errors leave the results alone");
+        state.apply(ChatMessage.error("INVALID_QUERY"));
         assertTrue(state.searchResults().isEmpty());
     }
     @Test void searchResultsDoNotLeakIntoFriendsOrPeople() {

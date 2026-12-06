@@ -53,6 +53,8 @@ public final class MainView extends BorderPane {
     private boolean strangerDm;
     private final VoiceRecorder recorder = new VoiceRecorder();
     private final Set<String> requestedHistory = new HashSet<>();
+    /** Requesters whose accept/decline is in flight; their buttons stay disabled across refreshes. FX thread only. */
+    private final Set<String> responding = new HashSet<>();
     private final Map<ChatMessage, Node> bubbles = new IdentityHashMap<>();
     private final Map<String, String> pendingUploads = new LinkedHashMap<>();
     private final MediaCache cache;
@@ -135,7 +137,14 @@ public final class MainView extends BorderPane {
 
     public void onMessage(ChatMessage message) {
         if (disposed) return;
-        if (message.messageType().orElse(null) == MessageType.ERROR) { showError(new IllegalArgumentException(errorText(message.getContent()))); return; }
+        MessageType type = message.messageType().orElse(null);
+        if (type == MessageType.ERROR) {
+            if ("INVALID_QUERY".equals(message.getContent())) state.apply(message); // clears stale search rows
+            showError(new IllegalArgumentException(errorText(message.getContent())));
+            return;
+        }
+        // A friend line is the server's answer to a response, so that requester's buttons may unlock again.
+        if (type == MessageType.FRIEND && message.getUsername() != null) responding.remove(message.getUsername().trim().toLowerCase(Locale.ROOT));
         state.apply(message);
     }
 
@@ -285,6 +294,7 @@ public final class MainView extends BorderPane {
 
     private void renderRequests() {
         List<ChatState.Person> incoming = state.incomingRequests();
+        responding.retainAll(incoming.stream().map(ChatState.Person::username).toList()); // a vanished row is settled
         requests.setManaged(!incoming.isEmpty()); requests.setVisible(!incoming.isEmpty());
         requestTitle.setText("Lời mời kết bạn".toUpperCase(Locale.ROOT) + " (" + incoming.size() + ")");
         List<Node> rows = new ArrayList<>();
@@ -295,16 +305,31 @@ public final class MainView extends BorderPane {
             VBox text = new VBox(2, who, handle); HBox.setHgrow(text, Priority.ALWAYS); text.setMinWidth(0);
             Button accept = new Button("Đồng ý"); accept.getStyleClass().addAll("small-button", "accept-button");
             Button decline = new Button("Từ chối"); decline.getStyleClass().addAll("small-button", "decline-button");
-            accept.setOnAction(event -> { accept.setDisable(true); decline.setDisable(true); run(() -> client.respondFriendRequest(person.username(), true)); });
+            boolean pending = responding.contains(person.username());
+            accept.setDisable(pending); decline.setDisable(pending);
+            accept.setOnAction(event -> {
+                accept.setDisable(true); decline.setDisable(true); responding.add(person.username());
+                run(() -> respond(person.username(), true));
+            });
             decline.setOnAction(event -> {
-                accept.setDisable(true); decline.setDisable(true);
+                accept.setDisable(true); decline.setDisable(true); responding.add(person.username());
                 // The server does not notify the decliner, so drop the request locally once the send went out.
-                run(() -> { client.respondFriendRequest(person.username(), false); Platform.runLater(() -> { if (!disposed) state.declined(person.username()); }); });
+                run(() -> { respond(person.username(), false); Platform.runLater(() -> { if (!disposed) state.declined(person.username()); }); });
             });
             HBox row = new HBox(8, avatars.avatar(person.username(), name, person.avatarFileId(), 36), text, accept, decline);
             row.setAlignment(Pos.CENTER_LEFT); row.getStyleClass().add("request-row"); rows.add(row);
         }
         requestRows.getChildren().setAll(rows);
+    }
+
+    /** Sends the response off the FX thread; on failure the row is unlocked again so the user can retry. */
+    private void respond(String requester, boolean accept) throws Exception {
+        try {
+            client.respondFriendRequest(requester, accept);
+        } catch (Exception failure) {
+            Platform.runLater(() -> { if (!disposed) { responding.remove(requester); renderRequests(); } });
+            throw failure;
+        }
     }
 
     private void openProfile() {

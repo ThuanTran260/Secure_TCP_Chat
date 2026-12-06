@@ -52,6 +52,8 @@ public final class AddFriendDialog extends Dialog<Void> {
         String text = query.getText().strip();
         if (text.isEmpty()) return;
         searched = true;
+        // Rows of the previous query must not sit under the new query text while the reply is pending.
+        state.clearSearchResults();
         runner.accept(() -> client.searchUsers(text));
     }
 

@@ -10,7 +10,14 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
-/** Persists friendships and pending friend requests as one atomically replaced JSON document. */
+/**
+ * Persists friendships and pending friend requests as one atomically replaced JSON document.
+ *
+ * <p>Callers may {@code synchronized (store)} on the store instance to make a mutation and the notifications
+ * derived from it atomic (see {@code ClientHandler}: friend requests, responses, profile updates and the
+ * login snapshot all rely on it). That is a contract, so every method of this class must keep using
+ * {@code this} as its monitor; switching to a private lock would silently break those guarantees.
+ */
 public final class FriendStore {
     public enum Relation { NONE, OUTGOING, INCOMING, FRIENDS }
 

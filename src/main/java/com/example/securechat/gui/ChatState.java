@@ -85,6 +85,12 @@ public final class ChatState {
                 pendingSearch.clear();
                 searchCycleEnded = true;
             }
+            case ERROR -> {
+                // The server answers an unusable query with an error and no search_end, so the previous
+                // query's rows would otherwise stay under the new text.
+                if (!"INVALID_QUERY".equals(message.getContent())) return;
+                resetSearch();
+            }
             case MESSAGE -> {
                 String id = message.getTo() == null ? ConversationIds.LOBBY : message.getTo();
                 if (ConversationIds.isAvatar(id)) return; // Avatar uploads are not chat content.
@@ -104,6 +110,18 @@ public final class ChatState {
             default -> { return; }
         }
         notifyListeners();
+    }
+
+    /** Forgets the shown and half-received search results, e.g. when a new search is sent. */
+    public void clearSearchResults() {
+        resetSearch();
+        notifyListeners();
+    }
+
+    private void resetSearch() {
+        pendingSearch.clear();
+        searchResults = List.of();
+        searchCycleEnded = true;
     }
 
     private void addDm(String user) {
