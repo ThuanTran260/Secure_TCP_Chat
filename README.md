@@ -124,7 +124,7 @@ Trên màn hình đăng nhập của giao diện, chọn **Chưa có tài khoả
 
 ## 9. Kiểm thử
 
-Chạy toàn bộ **336 test** tự động (đếm từ `target/surefire-reports` sau `mvn -q test` trên nhánh `feat/zalo-social`), gồm test hội thoại, media, client, 11 tiêu chí đầu-cuối và tính năng bạn bè/hồ sơ:
+Chạy toàn bộ **395 test** tự động (đếm từ `target/surefire-reports` sau `mvn -q clean test` trên nhánh `feat/zalo-social`), gồm test hội thoại, media, client, 11 tiêu chí đầu-cuối, tính năng bạn bè/hồ sơ và nhóm:
 
 ```powershell
 mvn -q test
@@ -161,7 +161,7 @@ java -cp target/secure-tcp-chat.jar com.example.securechat.gui.GuiLauncher
 
 Nhập **Máy chủ**, **Cổng**, đường dẫn **Chứng chỉ server**, **Tên đăng nhập** và **Mật khẩu**. Mặc định kết nối `localhost:5000` và tin `certificates/client/server.crt`. Các tài khoản demo ở mục 6. Có thể đồng thời dùng GUI và client console.
 
-- Cột trái có **Phòng chung**, người dùng và nhóm. Chọn một người để chat riêng; nút **+** cạnh tên mình mở hộp **Tạo nhóm**.
+- Cột trái có người dùng (chat riêng) và nhóm; GUI không còn **Phòng chung**. Chọn một người để chat riêng; nút **+** cạnh tên mình mở hộp **Tạo nhóm**. Khi chưa chọn hội thoại, khung chat hiện `Chọn một cuộc trò chuyện để bắt đầu`. Trong một nhóm, nút **ⓘ** ở đầu khung chat (tooltip **Thông tin nhóm**) mở cửa sổ thông tin nhóm.
 - Chọn hội thoại để nạp tối đa 50 tin gần nhất từ server, kể cả tin gửi khi mình offline. Tin mới có số chưa đọc; chấm xanh/xám thể hiện online/offline.
 - Nhập tin rồi Enter hoặc **Gửi**. Nút **😊** chèn emoji tại vị trí con trỏ.
 - Nút đính kèm **+** cạnh ô nhập chọn **Ảnh**, **Video** hoặc **File**. File tối đa **25 MB**, không gửi file rỗng. Bấm ảnh để xem lớn. Mọi bong bóng đính kèm (ảnh, video, âm thanh, file) đều có nút **Lưu về máy** để lưu bản gốc, kể cả khi đang tải hoặc tải lỗi; khi lưu, trạng thái hiện **Đang lưu…** rồi **Đã lưu: tên file**, hoặc **Không lưu được tệp này** nếu lỗi (tệp cũ ở nơi lưu được giữ nguyên).
@@ -178,7 +178,7 @@ Nhập **Máy chủ**, **Cổng**, đường dẫn **Chứng chỉ server**, **T
 | Tiêu chí | Tính năng | Test tự động |
 | --- | --- | --- |
 | P2P | Hội thoại riêng; chỉ hai thành viên được gửi, nhận, xin lịch sử và tải file | `CriteriaEndToEndTest.directConversationIsPrivate`, `ChatServerConversationTest` |
-| Group | Tạo nhóm, tự thêm người tạo; nhóm tồn tại sau restart | `CriteriaEndToEndTest.groupIncludesCreatorAndSelectedMembers`, `GroupStoreTest` |
+| Group | Tạo nhóm, tự thêm người tạo; chủ nhóm thêm, xóa thành viên và đổi tên; mọi thành viên thêm được bạn của mình và rời nhóm; nhóm tồn tại sau restart | `CriteriaEndToEndTest.groupIncludesCreatorAndSelectedMembers`, `GroupStoreTest`, `ChatServerGroupTest` |
 | File | Upload/download theo chunk trên TLS, giữ chỗ hàng đợi cho chat | `CriteriaEndToEndTest.arbitraryFileRoundTrips`, `ChatServerFileTest` |
 | Emoji | Bảng emoji; giữ nguyên code point UTF-8 | `CriteriaEndToEndTest.unicodeEmojiSurvivesTransport` |
 | History | JSONL trên server; tối đa 50 tin khi mở hội thoại | `CriteriaEndToEndTest.offlineRecipientCanReadPersistedHistory`, `HistoryStoreTest` |
@@ -203,9 +203,10 @@ Phân công agent và các quyết định tích hợp nằm tại [`docs/agent-
 
 - Gửi tin hoặc file vào DM khi chưa là bạn: server trả lỗi `NOT_FRIENDS`, khung chat hiện `Hai bạn chưa là bạn bè`.
 - Tạo nhóm: mọi thành viên được mời phải là bạn của người tạo, nếu không server trả `NOT_FRIENDS`.
-- Không đổi: Phòng chung mở cho mọi người; trạng thái online vẫn gửi cho tất cả; luật file theo từng hội thoại (dung lượng, loại file, nhóm/phòng chung).
+- Không đổi: trạng thái online vẫn gửi cho tất cả; luật file theo từng hội thoại (dung lượng, loại file, nhóm, DM).
+- GUI không còn **Phòng chung**. Kênh lobby vẫn nằm trên server cho client console `ClientMain` và TC01–TC06 (mục 9); GUI không hiển thị và không gửi tin vào kênh này.
 - Lịch sử DM cũ vẫn nằm trên server và chỉ hiện lại trong ứng dụng khi hai người đã là bạn bè (người lạ không thấy DM trong danh sách hội thoại). Không có bước chuyển DM cũ thành quan hệ bạn bè.
-- Tài khoản mẫu `an`, `binh`, `chi` ban đầu chưa có bạn. Để thử DM: tìm `@binh` (hoặc tên), bấm **Kết bạn**; bên kia bấm **Đồng ý** trong mục **Lời mời kết bạn** (mục này hiển thị in hoa).
+- `ServerMain` kết bạn sẵn `an`, `binh`, `chi` với nhau mỗi lần khởi động server (chỉ các tài khoản đã tồn tại; chạy lại không gây thay đổi thêm). Tài khoản mới đăng ký bắt đầu chưa có bạn. Để thử DM với tài khoản chưa là bạn: tìm `@<username>` (hoặc tên hiển thị), bấm **Kết bạn**; bên kia bấm **Đồng ý** trong mục **Lời mời kết bạn** (mục này hiển thị in hoa).
 
 **Tìm kiếm** (nút **Thêm bạn**, ô **Tìm theo ID hoặc tên**)
 
@@ -223,7 +224,7 @@ Phân công agent và các quyết định tích hợp nằm tại [`docs/agent-
 
 - **Tên hiển thị** (`Tên hiển thị`): 1–30 ký tự Unicode (đếm theo code point, một emoji là một ký tự) sau khi bỏ khoảng trắng đầu/cuối, không chứa ký tự điều khiển. Mặc định là username. Giá trị sai bị server từ chối với `INVALID_PROFILE`.
 - **Đổi ảnh đại diện**: GUI cắt và thu ảnh thành PNG 128×128, tối đa 256 KB, rồi gửi qua kênh truyền file TLS sẵn có vào hội thoại `avatar:<username>`. Server kiểm tra khi nhận xong: phải là PNG (đúng chữ ký 8 byte) và IHDR khai báo rộng/cao tối đa 128, nếu không trả `FILE_INVALID` và xóa file. Sau đó client gửi `profile_update`. Chưa có ảnh thì vẫn hiện chữ cái đại diện.
-- Tên hiển thị và ảnh đại diện hiển thị cho mọi người đăng nhập (kể cả khi chưa là bạn): trong Phòng chung, trong nhóm và trong kết quả tìm kiếm. Server gửi hồ sơ mới tới mọi người đang online ngay khi đổi, và gửi hồ sơ đã chỉnh sửa của những người khác khi bạn đăng nhập. Chỉ chủ tài khoản mới đổi được ảnh; tải lên `avatar:<người khác>` bị từ chối với `NOT_MEMBER`.
+- Tên hiển thị và ảnh đại diện hiển thị cho mọi người đăng nhập (kể cả khi chưa là bạn): trong nhóm và trong kết quả tìm kiếm. Server gửi hồ sơ mới tới mọi người đang online ngay khi đổi, và gửi hồ sơ đã chỉnh sửa của những người khác khi bạn đăng nhập. Chỉ chủ tài khoản mới đổi được ảnh; tải lên `avatar:<người khác>` bị từ chối với `NOT_MEMBER`.
 - Dữ liệu lưu tại `data/profiles.json` và `data/friends.json`, ghi qua file tạm rồi đổi tên nguyên tử. Thư mục `data/` đã nằm trong `.gitignore`.
 
 **Giao thức**
@@ -234,9 +235,45 @@ Phân công agent và các quyết định tích hợp nằm tại [`docs/agent-
 
 **Kiểm thử**
 
-- `mvn -q test` trên nhánh này: **336 test, 0 failure** (đếm từ `target/surefire-reports`), khớp với con số ở mục 9.
+- `mvn -q test` trên nhánh này: **395 test, 0 failure** (đếm từ `target/surefire-reports`), khớp với con số ở mục 9.
 - Test mới cho tính năng này: `ChatServerFriendTest`, `ChatServerProfileTest`, `ChatClientExtTest`, `ChatStateTest`, `AvatarImagesTest`.
 - Chưa kiểm tra bằng tay: các thao tác GUI của kết bạn, tìm kiếm và hồ sơ. Trạng thái nằm tại [`docs/acceptance-zalo.md`](docs/acceptance-zalo.md) (**Chờ kiểm tra thủ công**).
+
+### Nhóm và thông tin nhóm (thử nghiệm trên `feat/zalo-social`)
+
+**Chủ nhóm (owner)**
+
+- Người tạo nhóm là chủ nhóm. Thành viên xếp theo thứ tự vào nhóm: người tạo đứng đầu, người được mời theo thứ tự đã chọn, người thêm sau được nối vào cuối.
+- Chủ nhóm rời nhóm thì thành viên đầu tiên còn lại theo thứ tự vào nhóm thành chủ nhóm. Khi thành viên cuối cùng rời đi, nhóm bị xóa.
+- `groups.json` cũ không có trường `owner` vẫn đọc được: thành viên đầu tiên được coi là chủ nhóm.
+
+**Quyền và thông báo**
+
+- Mọi thành viên: **Thêm thành viên** (chỉ thêm được bạn của chính mình) và **Rời nhóm** (hộp xác nhận `Bạn có chắc muốn rời nhóm này?`).
+- Chỉ chủ nhóm: **Xóa khỏi nhóm** và **Đổi tên nhóm** (1–50 ký tự sau khi bỏ khoảng trắng đầu/cuối). Người không phải chủ nhận lỗi `NOT_OWNER`, GUI hiện `Chỉ trưởng nhóm mới làm được việc này`.
+- Người bị xóa hoặc vừa rời nhóm mất nhóm khỏi danh sách ngay; yêu cầu lịch sử hoặc danh sách file của nhóm đó nhận `NOT_MEMBER`.
+- Mỗi thay đổi phát một thông báo vào nhóm (lưu vào lịch sử, gửi trực tiếp cho thành viên), dùng tên hiển thị tại thời điểm xảy ra:
+  - `{actor} đã thêm {name1, name2} vào nhóm`
+  - `{actor} đã xóa {target} khỏi nhóm`
+  - `{user} đã rời nhóm`
+  - `{user} trở thành trưởng nhóm`
+  - `{actor} đã đổi tên nhóm thành "{name}"`
+
+**Cửa sổ thông tin nhóm** (nút **ⓘ** ở đầu khung chat nhóm, không có cho chat riêng)
+
+- Tab **Thành viên**: danh sách thành viên, huy hiệu **Trưởng nhóm** và các nút theo quyền nêu trên.
+- Tab **Ảnh/Video** (ảnh và video) và **File** (file và âm thanh): tối đa 200 file hoàn tất gần nhất, mới nhất trước, mỗi file có nút **Lưu về máy**. Tab trống hiện `Chưa có ảnh hoặc video` hoặc `Chưa có file`.
+
+**Giao thức** (mỗi dòng một JSON, tối đa 4096 byte)
+
+- Client gửi: `group_add`, `group_remove`, `group_leave`, `group_rename`, `file_list_request`.
+- Server gửi: `group_info` (nay có trường `owner`) cho thành viên hiện tại và cho người vừa bị xóa hoặc rời nhóm; `group_notice` cho thông báo; danh sách file là một dòng `file_info` cho mỗi file, kết thúc bằng `file_list_end`.
+
+**Ngoài phạm vi:** xóa nhóm khi là chủ nhóm, ảnh đại diện nhóm, tắt thông báo, ghim, link mời, nhiều quản trị viên (chỉ có một chủ nhóm), cửa sổ thông tin cho chat riêng, gỡ kênh lobby khỏi server, hủy kết bạn và chặn.
+
+**Kiểm thử:** test chính gồm `ChatServerGroupTest`, `GroupInfoDialogTest`, `GroupStoreTest`, `ChatServerFileTest`, `FileStoreTest`, `ChatStateTest`.
+
+- Chưa kiểm tra bằng tay: thao tác GUI của nhóm. Trạng thái nằm tại [`docs/acceptance-zalo.md`](docs/acceptance-zalo.md) (**Chờ kiểm tra thủ công**).
 
 ## 11. Cảnh báo về chứng chỉ tự ký
 
