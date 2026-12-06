@@ -175,6 +175,7 @@ public final class MainView extends BorderPane {
         refreshing = true;
         try {
             List<ChatState.Conversation> available = state.conversations();
+            HistoryRequests.prune(requestedHistory, available);
             conversations.setItems(FXCollections.observableArrayList(available));
             profileName.setText(state.displayName(me));
             profileHandle.setText("@" + me + " · Đang hoạt động");
