@@ -195,6 +195,48 @@ Test image/video/sound kiểm tra truyền đúng byte và metadata. Việc hi�
 
 Phân công agent và các quyết định tích hợp nằm tại [`docs/agent-workflow.md`](docs/agent-workflow.md).
 
+### Kết bạn, tìm kiếm và hồ sơ (thử nghiệm trên `feat/zalo-social`)
+
+> **Nhánh này khác `main`:** chat riêng (P2P, kể cả gửi file vào DM) yêu cầu hai người là bạn bè. Trên `main` không có điều kiện này. Nhánh chưa được merge vào `main`.
+
+**Quy tắc bạn bè**
+
+- Gửi tin hoặc file vào DM khi chưa là bạn: server trả lỗi `NOT_FRIENDS`, khung chat hiện `Hai bạn chưa là bạn bè`.
+- Tạo nhóm: mọi thành viên được mời phải là bạn của người tạo, nếu không server trả `NOT_FRIENDS`.
+- Không đổi: Phòng chung mở cho mọi người; trạng thái online vẫn gửi cho tất cả; luật file theo từng hội thoại (dung lượng, loại file, nhóm/phòng chung).
+- Lịch sử DM cũ giữa hai thành viên vẫn đọc được. Không có bước chuyển DM cũ thành quan hệ bạn bè.
+- Tài khoản mẫu `an`, `binh`, `chi` ban đầu chưa có bạn. Để thử DM: tìm `@binh` (hoặc tên), bấm **Kết bạn**; bên kia bấm **Đồng ý** trong mục **Lời mời kết bạn** (mục này hiển thị in hoa).
+
+**Tìm kiếm** (nút **Thêm bạn**, ô **Tìm theo ID hoặc tên**)
+
+- Theo ID: khớp chính xác username, không phân biệt hoa thường; có hoặc không có `@` ở đầu.
+- Theo tên hiển thị: chứa chuỗi cần tìm, không phân biệt hoa thường và dấu. Ví dụ `duc` tìm được `Đức`.
+- Tối đa 10 kết quả, không tính chính mình; bạn bè hiện trước, sau đó sắp theo tên hiển thị. Truy vấn dài 1–30 ký tự; ngoài khoảng này server trả `INVALID_QUERY`.
+
+**Lời mời kết bạn**
+
+- Trạng thái của từng cặp: chưa có quan hệ (**Kết bạn**), đã gửi lời mời (**Đã gửi lời mời**), có lời mời đến (**Đồng ý** / **Từ chối**), hoặc **Bạn bè**.
+- Hai bên cùng gửi lời mời cho nhau thì tự động thành bạn bè. Gửi lại lời mời đang chờ không gây thay đổi gì.
+- Chưa có: hủy lời mời, hủy kết bạn, chặn, gợi ý bạn bè.
+
+**Hồ sơ** (**Hồ sơ của tôi**)
+
+- **Tên hiển thị** (`Tên hiển thị`): 1–30 ký tự sau khi bỏ khoảng trắng đầu/cuối, không chứa ký tự điều khiển. Mặc định là username. Giá trị sai bị server từ chối với `INVALID_PROFILE`.
+- **Đổi ảnh đại diện**: GUI cắt và thu ảnh thành PNG 128×128, tối đa 256 KB, rồi gửi qua kênh truyền file TLS sẵn có vào hội thoại `avatar:<username>`. Sau đó client gửi `profile_update`. Chưa có ảnh thì vẫn hiện chữ cái đại diện.
+- Mọi người đăng nhập đều xem được hồ sơ của người khác (kể cả khi chưa là bạn). Chỉ chủ tài khoản mới đổi được ảnh; tải lên `avatar:<người khác>` bị từ chối với `NOT_MEMBER`.
+- Dữ liệu lưu tại `data/profiles.json` và `data/friends.json`, ghi qua file tạm rồi đổi tên nguyên tử. Thư mục `data/` đã nằm trong `.gitignore`.
+
+**Giao thức**
+
+- Mỗi quan hệ và mỗi hồ sơ gửi trong một dòng riêng (`friend`, `profile`), nên dòng không vượt 4096 byte dù có nhiều bạn.
+- Khi đăng nhập, server gửi hồ sơ của chính mình, rồi một dòng `friend` cho mỗi quan hệ, cuối cùng là `friend_list_end`.
+
+**Kiểm thử**
+
+- `mvn -q test` trên nhánh này: **326 test, 0 failure** (đếm bằng số annotation `@Test` trong `src/test`). Mục 9 vẫn ghi số cũ 142 của bản trước.
+- Test mới cho tính năng này: `ChatServerFriendTest`, `ChatServerProfileTest`, `ChatClientExtTest`, `ChatStateTest`, `AvatarImagesTest`.
+- Chưa kiểm tra bằng tay: các thao tác GUI của kết bạn, tìm kiếm và hồ sơ. Trạng thái nằm tại [`docs/acceptance-zalo.md`](docs/acceptance-zalo.md) (**Chờ kiểm tra thủ công**).
+
 ## 11. Cảnh báo về chứng chỉ tự ký
 
 - `server.crt` là chứng chỉ **tự ký**, không có CA nào xác nhận. Client tin đúng chứng chỉ này (không có chế độ "trust all"), nên **phải lấy `server.crt` qua kênh đáng tin** (copy trực tiếp, so khớp fingerprint SHA-256 bằng `keytool -printcert -file server.crt`). Ai thay được `server.crt` trên máy client thì có thể giả mạo server.

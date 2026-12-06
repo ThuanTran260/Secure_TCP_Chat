@@ -36,7 +36,7 @@ Chuẩn bị server theo README, mở ba GUI `an`, `binh`, `chi`; mỗi client p
 
 | Tiêu chí | Thao tác trên GUI | Kết quả mong đợi | Tự động | GUI |
 | --- | --- | --- | --- | --- |
-| P2P | `an` chọn `binh`, gửi một tin; đối chiếu cả ba cửa sổ | Chỉ `an` và `binh` thấy tin, `chi` không thấy | PASS | Đã mở DM; gửi/nhận hai GUI chờ kiểm tra thủ công |
+| P2P | Kết bạn trước (xem hàng Friend); `an` chọn `binh`, gửi một tin; đối chiếu cả ba cửa sổ | Chỉ `an` và `binh` thấy tin, `chi` không thấy | PASS | Đã mở DM; gửi/nhận hai GUI chờ kiểm tra thủ công |
 | Group | Bấm **+** cạnh tên mình, nhập tên, chọn `binh`, **Tạo nhóm**; gửi vào nhóm | Nhóm hiện ở hai thành viên, `chi` không nhận; vẫn còn sau restart | PASS | Đã mở hộp tạo nhóm; hoàn tất tạo/chat qua GUI chờ kiểm tra thủ công |
 | File | Đính kèm → **File**, chọn PDF; `binh` bấm **Lưu về máy**, chọn nơi lưu | Lưu được file gốc, byte khớp; trạng thái **Đang lưu…** rồi **Đã lưu: tên file**; chat vẫn tiếp tục | PASS | Chờ kiểm tra thủ công |
 | Emoji | Bấm **😊**, chọn **👍**, gửi | Chèn đúng tại caret và nhận đúng emoji | PASS | **PASS** cho chọn/chèn/gửi/echo |
@@ -47,12 +47,17 @@ Chuẩn bị server theo README, mở ba GUI `an`, `binh`, `chi`; mỗi client p
 | State | Giữ `an` mở; đăng nhập/đóng `binh` ở cửa sổ thứ hai | Chấm và nhãn đổi online/offline ngay | PASS | Đã thấy offline; chuyển trạng thái hai GUI chờ kiểm tra thủ công |
 | Time | Gửi tin, quan sát giờ dưới bong bóng và vạch ngày | Hiện `HH:mm`, phân ngày; timestamp do server cấp | PASS | **PASS** cho giờ và vạch Hôm nay |
 | Sender | `an` và `binh` cùng gửi vào Phòng chung/nhóm | Tin mình phải, tin người khác trái; tên và avatar đúng người | PASS | Tin mình bên phải đã quan sát; tin người khác chờ kiểm tra thủ công |
+| Friend | `an` tìm `@binh` trong **Thêm bạn**, bấm **Kết bạn**; `binh` bấm **Đồng ý** trong **Lời mời kết bạn**; trước đó `an` thử gửi DM cho `binh` | Trước khi kết bạn, DM báo `Hai bạn chưa là bạn bè`; sau khi đồng ý, hai bên hiện **Bạn bè** và DM gửi được | PASS (`ChatServerFriendTest`, `ChatClientExtTest`) | Chờ kiểm tra thủ công |
+| Search | Bấm **Thêm bạn**, gõ `@binh`; gõ một phần tên hiển thị có dấu đã đặt (ví dụ đặt `Đức`, gõ `duc`); thử truy vấn rỗng hoặc trên 30 ký tự | Tìm đúng theo ID và theo tên không dấu; tối đa 10 kết quả, không có chính mình, bạn bè lên trước; truy vấn rỗng/quá dài bị từ chối (`INVALID_QUERY`) | PASS (`ChatServerFriendTest`, `ChatStateTest`) | Chờ kiểm tra thủ công |
+| Profile | Mở **Hồ sơ của tôi** từ tên mình ở cột trái; sửa **Tên hiển thị** rồi **Lưu**; bấm **Đổi ảnh đại diện**, chọn ảnh lớn; `binh` xem avatar của `an` | Tên mới hiện ở hai bên; ảnh được cắt vuông, 128×128 PNG, không quá 256 KB; tên trống hoặc quá 30 ký tự bị từ chối (`INVALID_PROFILE`); `binh` xem được nhưng không đổi được ảnh của `an` | PASS (`ChatServerProfileTest`, `AvatarImagesTest`) | Chờ kiểm tra thủ công |
+
+Lưu ý nhánh `feat/zalo-social`: khác `main`, chat riêng (P2P, DM, kể cả gửi file vào DM) yêu cầu hai người là bạn bè. Các hàng P2P, History, File và phần kiểm tra thủ công bên dưới cần kết bạn trước; hàng Friend là bước đầu tiên để làm việc đó. Hai tài khoản mẫu bắt đầu không có bạn. Phòng chung và trạng thái online không đổi.
 
 ## Kiểm tra thủ công nút Lưu về máy
 
 Trạng thái: **Chờ kiểm tra thủ công**. Chưa có người kiểm tra trên hai tài khoản, nên không bước nào trong mục này được ghi PASS; kết quả chỉ được điền sau khi thao tác thật được thực hiện.
 
-Chuẩn bị: chạy `run-server.bat`, mở hai GUI bằng `run-gui.bat` (`an` gửi, `binh` nhận, cùng mở hội thoại riêng giữa hai người). Chuẩn bị một PDF và một MP4 cỡ 20–25 MB (để kịp quan sát lúc đang tải), một PNG, và micro để ghi tin nhắn thoại.
+Chuẩn bị: chạy `run-server.bat`, mở hai GUI bằng `run-gui.bat` (`an` gửi, `binh` nhận, cùng mở hội thoại riêng giữa hai người; trên nhánh này hai tài khoản phải là bạn bè trước, xem hàng Friend). Chuẩn bị một PDF và một MP4 cỡ 20–25 MB (để kịp quan sát lúc đang tải), một PNG, và micro để ghi tin nhắn thoại.
 
 1. `an` gửi PDF bằng **Đính kèm → File**; `binh` bấm **Lưu về máy** và chọn nơi lưu. Trạng thái hiện **Đang lưu…** và nút bị khóa, sau đó hiện **Đã lưu: tên file** và nút bấm lại được. — **Chờ kiểm tra thủ công**
 2. `an` gửi MP4 bằng **Đính kèm → Video**; `binh` bấm **Lưu về máy** ngay khi bong bóng còn **Đang tải …** và chọn nơi lưu (nếu tải xong trước khi kịp bấm thì gửi lại tệp). Cuối cùng trạng thái hiện **Đã lưu: tên file**, và file lưu đầy đủ (SHA256 khớp ở bước 6). — **Chờ kiểm tra thủ công**
