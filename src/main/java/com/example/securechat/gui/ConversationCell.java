@@ -31,11 +31,7 @@ public final class ConversationCell extends ListCell<ChatState.Conversation> {
         }
         Label title = new Label(conversation.title()); title.getStyleClass().add("conversation-title");
         title.setMaxWidth(175); title.setTextOverrun(OverrunStyle.ELLIPSIS);
-        String preview = state.last(conversation.id()).map(entry -> {
-            String content = entry.message().getContent();
-            String prefix = entry.mine() ? "Bạn: " : conversation.group() ? state.displayName(entry.message().getFrom()) + ": " : "";
-            return prefix + (content == null ? "Tệp đính kèm" : content.replace('\n', ' '));
-        }).orElse(conversation.group() ? "Bắt đầu trò chuyện cùng mọi người" : "Gửi lời chào đầu tiên");
+        String preview = state.last(conversation.id()).map(entry -> ConversationPreview.text(state, conversation, entry)).orElse(conversation.group() ? "Bắt đầu trò chuyện cùng mọi người" : "Gửi lời chào đầu tiên");
         Label snippet = new Label(preview); snippet.getStyleClass().add("conversation-preview");
         snippet.setMaxWidth(175); snippet.setTextOverrun(OverrunStyle.ELLIPSIS);
         VBox labels = new VBox(6, title, snippet); HBox.setHgrow(labels, Priority.ALWAYS);
