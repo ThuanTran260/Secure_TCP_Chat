@@ -24,7 +24,7 @@ class ChatClientExtTest {
     @TempDir Path dir;
 
     @Test void sendToDmDelivered() throws Exception {
-        try (ChatPeers env = new ChatPeers(dir.resolve("data"))) {
+        try (ChatPeers env = ChatPeers.withFriends(dir.resolve("data"), "an", "binh")) {
             var an = env.login("an");
             var binh = env.login("binh");
             an.client.sendTo("dm:an:binh", "Riêng tư");
@@ -35,7 +35,7 @@ class ChatClientExtTest {
     }
 
     @Test void uploadAndDownloadMatchesBytes() throws Exception {
-        try (ChatPeers env = new ChatPeers(dir.resolve("data"))) {
+        try (ChatPeers env = ChatPeers.withFriends(dir.resolve("data"), "an", "binh")) {
             var an = env.login("an");
             var binh = env.login("binh");
             byte[] bytes = new byte[300_000];
@@ -116,7 +116,7 @@ class ChatClientExtTest {
     }
 
     @Test void unauthorizedDownloadFailsAndDeletesPartialTarget() throws Exception {
-        try (ChatPeers env = new ChatPeers(dir.resolve("data"))) {
+        try (ChatPeers env = ChatPeers.withFriends(dir.resolve("data"), "an", "binh")) {
             var an = env.login("an");
             var chi = env.login("chi");
             Path source = Files.write(dir.resolve("private.txt"), new byte[] {1, 2, 3});
@@ -132,7 +132,7 @@ class ChatClientExtTest {
     }
 
     @Test void simultaneousUploadsFromOneClientRemainSeparate() throws Exception {
-        try (ChatPeers env = new ChatPeers(dir.resolve("data"))) {
+        try (ChatPeers env = ChatPeers.withFriends(dir.resolve("data"), "an", "binh")) {
             var an = env.login("an");
             var binh = env.login("binh");
             byte[] bytes = new byte[100_000];

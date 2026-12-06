@@ -13,8 +13,12 @@ import com.example.securechat.model.JsonCodec;
 import com.example.securechat.model.MessageType;
 import java.io.IOException;
 import java.net.SocketTimeoutException;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.TreeSet;
 import java.time.Duration;
 import java.util.concurrent.TimeUnit;
@@ -36,6 +40,10 @@ final class ClientHandler implements Runnable {
     static final String REGISTER_THROTTLED = "Đăng ký quá nhiều lần, thử lại sau";
     static final String REGISTER_FULL = "Máy chủ đã đủ số tài khoản tối đa";
     static final String REGISTER_FAILED = "Không lưu được tài khoản, thử lại sau";
+
+    /** Search query length bounds (after trimming) and the number of hits returned. */
+    private static final int MAX_QUERY_LENGTH = 30;
+    private static final int MAX_SEARCH_RESULTS = 10;
 
     /** Register throttle key: one bucket per IP; '*' can never appear in a valid username. */
     private static final String REGISTER_THROTTLE_KEY = "*register*";
@@ -268,6 +276,7 @@ final class ClientHandler implements Runnable {
         }
         session.markAuthenticated(username);
         socket.setSoTimeout(0);
+        if (!sendSocialState(session, username)) return ChatServer.REASON_SEND_QUEUE_FULL;
         if (!sendChecked(session, roster())) return ChatServer.REASON_SEND_QUEUE_FULL;
         for (GroupStore.Group group : server.groups().groupsOf(username)) {
             if (!sendChecked(session, ChatMessage.groupInfo(group.id(), group.name(), group.members()))) {
@@ -281,6 +290,25 @@ final class ClientHandler implements Runnable {
         server.broadcast(ChatMessage.presence(username, true));
         server.broadcast(ChatMessage.system(username + " đã tham gia"));
         return null;
+    }
+
+    /**
+     * Sends the user's own profile, one {@code friend} line per relationship and the end marker.
+     * Held under the friend store's lock so a concurrent request cannot slip a newer line in
+     * between the snapshot and the queued lines (a stale line would overwrite the newer state).
+     */
+    private boolean sendSocialState(ClientSession session, String username) {
+        ProfileStore.Profile own = server.profiles().get(username);
+        if (!sendChecked(session, ChatMessage.profile(username, own.displayName(), own.avatarFileId()))) return false;
+        synchronized (server.friends()) {
+            List<Map.Entry<String, FriendStore.Relation>> relations =
+                    new ArrayList<>(server.friends().relationsOf(username).entrySet());
+            relations.sort(Map.Entry.comparingByKey());
+            for (Map.Entry<String, FriendStore.Relation> entry : relations) {
+                if (!sendChecked(session, server.friendLine(entry.getKey(), entry.getValue()))) return false;
+            }
+        }
+        return sendChecked(session, ChatMessage.friendListEnd());
     }
 
     private ChatMessage roster() {
@@ -301,6 +329,12 @@ final class ClientHandler implements Runnable {
                 return handleGroupCreate(session, message);
             case HISTORY_REQUEST:
                 return handleHistory(session, message);
+            case USER_SEARCH:
+                return handleSearch(session, message);
+            case FRIEND_REQUEST:
+                return handleFriendRequest(session, message);
+            case FRIEND_RESPONSE:
+                return handleFriendResponse(session, message);
             case FILE_START:
                 server.fileTransfers().onStart(session, message); return null;
             case FILE_CHUNK:
@@ -323,7 +357,7 @@ final class ClientHandler implements Runnable {
 
     private String handleChat(ClientSession session, ChatMessage message) throws IOException {
         String to = conversation(message);
-        String error = server.conversationError(session.username(), to);
+        String error = server.sendError(session.username(), to);
         if (error != null) return reply(session, error, message.getFileId(), to);
         String content = message.getContent();
         if (content == null || content.isBlank()) {
@@ -350,12 +384,95 @@ final class ClientHandler implements Runnable {
             if (!server.users().exists(user)) return reply(session, "INVALID_GROUP");
             members.add(user);
         }
+        // Every invited member must be a friend of the creator (the creator is always in the set).
+        for (String member : members) {
+            if (!member.equals(session.username()) && !server.friends().areFriends(session.username(), member)) {
+                return reply(session, "NOT_FRIENDS");
+            }
+        }
         List<String> membership = List.copyOf(members);
         if (!Protocol.fitsLine(JsonCodec.encode(ChatMessage.groupInfo(ConversationIds.newGroupId(), name.trim(), membership)))) {
             return reply(session, "INVALID_GROUP");
         }
         GroupStore.Group group = server.groups().create(name, membership);
         server.deliver(group.id(), JsonCodec.encode(ChatMessage.groupInfo(group.id(), group.name(), group.members())));
+        return null;
+    }
+
+    /** Answers a {@code user_search} with up to ten {@code search_result} lines and a {@code search_end}. */
+    private String handleSearch(ClientSession session, ChatMessage message) {
+        String query = message.getQuery() == null ? "" : message.getQuery().strip();
+        if (query.isEmpty() || query.length() > MAX_QUERY_LENGTH) return reply(session, "INVALID_QUERY");
+        String me = session.username();
+        // "@binh" is an ID lookup: exact username match only, never a name search.
+        boolean idOnly = query.startsWith("@");
+        String idQuery = (idOnly ? query.substring(1) : query).strip().toLowerCase(Locale.ROOT);
+        String nameKey = ProfileStore.searchKey(query);
+
+        record Hit(String username, ProfileStore.Profile profile, FriendStore.Relation relation, String sortKey) {}
+        List<Hit> hits = new ArrayList<>();
+        for (String username : server.users().usernames()) {
+            if (username.equals(me)) continue;
+            ProfileStore.Profile profile = server.profiles().get(username);
+            boolean idHit = !idQuery.isEmpty() && username.equals(idQuery);
+            // An empty key (e.g. only combining marks) would match every name, so it never counts.
+            boolean nameHit = !idOnly && !nameKey.isEmpty()
+                    && ProfileStore.searchKey(profile.displayName()).contains(nameKey);
+            if (idHit || nameHit) {
+                hits.add(new Hit(username, profile, server.friends().relation(me, username),
+                        ProfileStore.searchKey(profile.displayName())));
+            }
+        }
+        hits.sort(Comparator
+                .comparing((Hit hit) -> hit.relation() != FriendStore.Relation.FRIENDS)
+                .thenComparing(Hit::sortKey)
+                .thenComparing(Hit::username));
+        for (Hit hit : hits.subList(0, Math.min(MAX_SEARCH_RESULTS, hits.size()))) {
+            if (!sendChecked(session, ChatMessage.searchResult(hit.username(), hit.profile().displayName(),
+                    hit.profile().avatarFileId(), hit.relation().name().toLowerCase(Locale.ROOT)))) {
+                return ChatServer.REASON_SEND_QUEUE_FULL;
+            }
+        }
+        return sendChecked(session, ChatMessage.searchEnd(query)) ? null : ChatServer.REASON_SEND_QUEUE_FULL;
+    }
+
+    private String handleFriendRequest(ClientSession session, ChatMessage message) throws IOException {
+        String me = session.username();
+        String target = UserStore.normalize(message.getTo());
+        if (!server.users().exists(target)) return reply(session, "USER_NOT_FOUND");
+        if (target.equals(me)) return reply(session, "INVALID_QUERY");
+        // The store call and both notifications share one lock, so two users requesting each other at
+        // the same moment cannot interleave their notices (a late "outgoing" would hide "friends").
+        synchronized (server.friends()) {
+            FriendStore.Relation before = server.friends().relation(me, target);
+            FriendStore.Relation relation = server.friends().request(me, target);
+            server.sendToUser(me, server.friendLine(target, relation));
+            // The target only hears about a real change: a repeated request or one to a friend is a no-op.
+            if (before == FriendStore.Relation.NONE || before == FriendStore.Relation.INCOMING) {
+                server.sendToUser(target, server.friendLine(me, relation == FriendStore.Relation.FRIENDS
+                        ? FriendStore.Relation.FRIENDS : FriendStore.Relation.INCOMING));
+            }
+        }
+        return null;
+    }
+
+    private String handleFriendResponse(ClientSession session, ChatMessage message) throws IOException {
+        String me = session.username();
+        String requester = UserStore.normalize(message.getTo());
+        if (message.getAccept() == null || requester.equals(me)) return reply(session, "INVALID_QUERY");
+        if (!server.users().exists(requester)) return reply(session, "USER_NOT_FOUND");
+        boolean accept = message.getAccept();
+        synchronized (server.friends()) {
+            if (!server.friends().respond(me, requester, accept)) {
+                // No such pending request: tell the responder the real state so a stale view can correct itself.
+                server.sendToUser(me, server.friendLine(requester, server.friends().relation(me, requester)));
+            } else if (accept) {
+                server.sendToUser(me, server.friendLine(requester, FriendStore.Relation.FRIENDS));
+                server.sendToUser(requester, server.friendLine(me, FriendStore.Relation.FRIENDS));
+            } else {
+                server.sendToUser(requester, server.friendLine(me, FriendStore.Relation.NONE));
+            }
+        }
         return null;
     }
 

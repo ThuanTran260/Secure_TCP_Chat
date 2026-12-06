@@ -27,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class ChatServerFileTest extends ServerFeatureTestSupport {
     @Test void uploadThenDownloadRoundTrip() throws Exception {
         RawTlsClient an = loginReady("an"), binh = loginReady("binh"), chi = loginReady("chi");
+        befriend(an, "an", binh, "binh");
         byte[] original = bytes(100_000);
         String fileId = upload(an, "dm:an:binh", original);
         ChatMessage sender = fileMessage(an, fileId), receiver = fileMessage(binh, fileId);

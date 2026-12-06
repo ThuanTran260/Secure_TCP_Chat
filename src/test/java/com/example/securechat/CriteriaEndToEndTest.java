@@ -35,7 +35,8 @@ class CriteriaEndToEndTest {
     ChatPeers.Peer chi;
 
     @BeforeEach void start() throws Exception {
-        env = new ChatPeers(dir.resolve("data"));
+        // an and binh are friends from the start; chi stays a stranger to prove DMs and groups stay private.
+        env = ChatPeers.withFriends(dir.resolve("data"), "an", "binh");
         an = env.login("an");
         binh = env.login("binh");
         chi = env.login("chi");

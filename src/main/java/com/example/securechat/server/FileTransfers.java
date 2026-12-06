@@ -43,7 +43,8 @@ public final class FileTransfers {
         if (stopped || server.registry().sessionOf(session.username()).filter(s -> s.id() == session.id()).isEmpty()) return;
         String to = message.getTo() == null ? ConversationIds.LOBBY : message.getTo();
         if (uploads.containsKey(session.id())) { error(session, "FILE_INVALID", message, to); return; }
-        String acl = server.conversationError(session.username(), to);
+        // Uploading into a direct conversation counts as sending, so it needs friendship too.
+        String acl = server.sendError(session.username(), to);
         if (acl != null) { error(session, acl, message, to); return; }
         if (message.getSize() != null && message.getSize() > Protocol.MAX_FILE_BYTES) {
             error(session, "FILE_TOO_LARGE", message, to); return;
