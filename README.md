@@ -124,7 +124,7 @@ Trên màn hình đăng nhập của giao diện, chọn **Chưa có tài khoả
 
 ## 9. Kiểm thử
 
-Chạy toàn bộ **395 test** tự động (đếm từ `target/surefire-reports` sau `mvn -q clean test` trên nhánh `feat/zalo-social`), gồm test hội thoại, media, client, 11 tiêu chí đầu-cuối, tính năng bạn bè/hồ sơ và nhóm:
+Chạy toàn bộ **395 test** tự động (đếm từ `target/surefire-reports` sau `mvn -q test` trên nhánh `feat/zalo-social`; dùng `mvn -q clean test` để xóa báo cáo cũ trước khi đếm), gồm test hội thoại, media, client, 11 tiêu chí đầu-cuối, tính năng bạn bè/hồ sơ và nhóm:
 
 ```powershell
 mvn -q test
@@ -178,7 +178,7 @@ Nhập **Máy chủ**, **Cổng**, đường dẫn **Chứng chỉ server**, **T
 | Tiêu chí | Tính năng | Test tự động |
 | --- | --- | --- |
 | P2P | Hội thoại riêng; chỉ hai thành viên được gửi, nhận, xin lịch sử và tải file | `CriteriaEndToEndTest.directConversationIsPrivate`, `ChatServerConversationTest` |
-| Group | Tạo nhóm, tự thêm người tạo; chủ nhóm thêm, xóa thành viên và đổi tên; mọi thành viên thêm được bạn của mình và rời nhóm; nhóm tồn tại sau restart | `CriteriaEndToEndTest.groupIncludesCreatorAndSelectedMembers`, `GroupStoreTest`, `ChatServerGroupTest` |
+| Group | Tạo nhóm, tự thêm người tạo; mọi thành viên thêm được bạn của mình; chủ nhóm xóa thành viên và đổi tên; ai cũng rời được nhóm; nhóm tồn tại sau restart | `CriteriaEndToEndTest.groupIncludesCreatorAndSelectedMembers`, `GroupStoreTest`, `ChatServerGroupTest` |
 | File | Upload/download theo chunk trên TLS, giữ chỗ hàng đợi cho chat | `CriteriaEndToEndTest.arbitraryFileRoundTrips`, `ChatServerFileTest` |
 | Emoji | Bảng emoji; giữ nguyên code point UTF-8 | `CriteriaEndToEndTest.unicodeEmojiSurvivesTransport` |
 | History | JSONL trên server; tối đa 50 tin khi mở hội thoại | `CriteriaEndToEndTest.offlineRecipientCanReadPersistedHistory`, `HistoryStoreTest` |
@@ -243,16 +243,16 @@ Phân công agent và các quyết định tích hợp nằm tại [`docs/agent-
 
 **Chủ nhóm (owner)**
 
-- Người tạo nhóm là chủ nhóm. Thành viên xếp theo thứ tự vào nhóm: người tạo đứng đầu, người được mời theo thứ tự đã chọn, người thêm sau được nối vào cuối.
+- Người tạo nhóm là chủ nhóm. Thành viên xếp theo thứ tự vào nhóm: người tạo đứng đầu, rồi người được mời theo thứ tự client gửi lên (GUI **Tạo nhóm** gửi theo thứ tự bảng chữ cái của username, không theo thứ tự bấm chọn), người thêm sau được nối vào cuối. Thứ tự này quyết định chủ nhóm kế tiếp.
 - Chủ nhóm rời nhóm thì thành viên đầu tiên còn lại theo thứ tự vào nhóm thành chủ nhóm. Khi thành viên cuối cùng rời đi, nhóm bị xóa.
 - `groups.json` cũ không có trường `owner` vẫn đọc được: thành viên đầu tiên được coi là chủ nhóm.
 
 **Quyền và thông báo**
 
 - Mọi thành viên: **Thêm thành viên** (chỉ thêm được bạn của chính mình) và **Rời nhóm** (hộp xác nhận `Bạn có chắc muốn rời nhóm này?`).
-- Chỉ chủ nhóm: **Xóa khỏi nhóm** và **Đổi tên nhóm** (1–50 ký tự sau khi bỏ khoảng trắng đầu/cuối). Người không phải chủ nhận lỗi `NOT_OWNER`, GUI hiện `Chỉ trưởng nhóm mới làm được việc này`.
+- Chỉ chủ nhóm: **Xóa khỏi nhóm** và **Đổi tên nhóm** (1–50 ký tự sau khi bỏ khoảng trắng đầu/cuối). GUI ẩn **Đổi tên nhóm** và **Xóa khỏi nhóm** với người không phải chủ, nên người dùng thường không bấm được hai nút này. Server trả `NOT_OWNER` và GUI hiện `Chỉ trưởng nhóm mới làm được việc này` chỉ khi cửa sổ chưa kịp cập nhật quyền sau khi quyền chủ nhóm đổi.
 - Người bị xóa hoặc vừa rời nhóm mất nhóm khỏi danh sách ngay; yêu cầu lịch sử hoặc danh sách file của nhóm đó nhận `NOT_MEMBER`.
-- Mỗi thay đổi phát một thông báo vào nhóm (lưu vào lịch sử, gửi trực tiếp cho thành viên), dùng tên hiển thị tại thời điểm xảy ra:
+- Mỗi sự kiện phát một thông báo vào nhóm (lưu vào lịch sử, gửi trực tiếp cho thành viên), dùng tên hiển thị tại thời điểm xảy ra. Khi chủ nhóm rời nhóm, có hai thông báo liên tiếp: `đã rời nhóm` rồi `trở thành trưởng nhóm`. Năm mẫu:
   - `{actor} đã thêm {name1, name2} vào nhóm`
   - `{actor} đã xóa {target} khỏi nhóm`
   - `{user} đã rời nhóm`
@@ -262,7 +262,7 @@ Phân công agent và các quyết định tích hợp nằm tại [`docs/agent-
 **Cửa sổ thông tin nhóm** (nút **ⓘ** ở đầu khung chat nhóm, không có cho chat riêng)
 
 - Tab **Thành viên**: danh sách thành viên, huy hiệu **Trưởng nhóm** và các nút theo quyền nêu trên.
-- Tab **Ảnh/Video** (ảnh và video) và **File** (file và âm thanh): tối đa 200 file hoàn tất gần nhất, mới nhất trước, mỗi file có nút **Lưu về máy**. Tab trống hiện `Chưa có ảnh hoặc video` hoặc `Chưa có file`.
+- Tab **Ảnh/Video** (ảnh và video) và **File** (file và âm thanh): tối đa 200 file hoàn tất gần nhất của nhóm, mới nhất trước, rồi chia vào hai tab (giới hạn 200 là tổng cho cả nhóm, không phải cho mỗi tab); mỗi file có nút **Lưu về máy**. Tab trống hiện `Chưa có ảnh hoặc video` hoặc `Chưa có file`.
 
 **Giao thức** (mỗi dòng một JSON, tối đa 4096 byte)
 
@@ -273,7 +273,7 @@ Phân công agent và các quyết định tích hợp nằm tại [`docs/agent-
 
 **Kiểm thử:** test chính gồm `ChatServerGroupTest`, `GroupInfoDialogTest`, `GroupStoreTest`, `ChatServerFileTest`, `FileStoreTest`, `ChatStateTest`.
 
-- Chưa kiểm tra bằng tay: thao tác GUI của nhóm. Trạng thái nằm tại [`docs/acceptance-zalo.md`](docs/acceptance-zalo.md) (**Chờ kiểm tra thủ công**).
+**Chưa kiểm tra bằng tay:** thao tác GUI của nhóm. Trạng thái nằm tại [`docs/acceptance-zalo.md`](docs/acceptance-zalo.md) (**Chờ kiểm tra thủ công**).
 
 ## 11. Cảnh báo về chứng chỉ tự ký
 
