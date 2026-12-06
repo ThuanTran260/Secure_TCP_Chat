@@ -16,10 +16,10 @@ import java.net.SocketTimeoutException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.TreeSet;
 import java.time.Duration;
 import java.util.concurrent.TimeUnit;
 import javax.net.ssl.SSLSocket;
@@ -388,24 +388,33 @@ final class ClientHandler implements Runnable {
         if (name == null || name.isBlank() || name.length() > 50 || message.getMembers() == null) {
             return reply(session, "INVALID_GROUP");
         }
-        TreeSet<String> members = new TreeSet<>();
-        members.add(session.username());
+        // Invited users keep the order the client sent; the creator joins first and is never listed twice.
+        LinkedHashSet<String> invitedSet = new LinkedHashSet<>();
         for (String member : message.getMembers()) {
             String user = UserStore.normalize(member);
             if (!server.users().exists(user)) return reply(session, "INVALID_GROUP");
-            members.add(user);
+            if (!user.equals(session.username())) invitedSet.add(user);
         }
-        // Every invited member must be a friend of the creator (the creator is always in the set).
-        for (String member : members) {
-            if (!member.equals(session.username()) && !server.friends().areFriends(session.username(), member)) {
+        // Every invited member must be a friend of the creator.
+        for (String member : invitedSet) {
+            if (!server.friends().areFriends(session.username(), member)) {
                 return reply(session, "NOT_FRIENDS");
             }
         }
-        List<String> membership = List.copyOf(members);
+        List<String> invited = List.copyOf(invitedSet);
+        List<String> membership = new ArrayList<>();
+        membership.add(session.username());
+        membership.addAll(invited);
         if (!Protocol.fitsLine(JsonCodec.encode(ChatMessage.groupInfo(ConversationIds.newGroupId(), name.trim(), membership)))) {
             return reply(session, "INVALID_GROUP");
         }
-        GroupStore.Group group = server.groups().create(name, membership);
+        GroupStore.Group group;
+        try {
+            group = server.groups().create(name, session.username(), invited);
+        } catch (IllegalArgumentException e) {
+            // No invited member other than the creator.
+            return reply(session, "INVALID_GROUP");
+        }
         server.deliver(group.id(), JsonCodec.encode(ChatMessage.groupInfo(group.id(), group.name(), group.members())));
         return null;
     }
