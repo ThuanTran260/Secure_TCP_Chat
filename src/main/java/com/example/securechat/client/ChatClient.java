@@ -40,6 +40,9 @@ public final class ChatClient implements AutoCloseable {
 
     static final int LOGIN_TIMEOUT_MS = 10_000;
     private static final long LOCK_WAIT_MS = 1_000;
+    /** Mirrors the server's avatar limit so an oversized image is rejected before any bytes are sent. */
+    static final long MAX_AVATAR_BYTES = 256 * 1024;
+    private static final String AVATAR_KIND = "avatar";
 
     private final SSLContext ctx;
     private final ReentrantLock writeLock = new ReentrantLock();
@@ -52,6 +55,7 @@ public final class ChatClient implements AutoCloseable {
     private volatile OutputStream out;
     private volatile LineReader reader;
     private volatile Thread receiveThread;
+    private volatile String username;
 
     public ChatClient(SSLContext ctx) {
         this.ctx = Objects.requireNonNull(ctx, "ctx");
@@ -102,7 +106,11 @@ public final class ChatClient implements AutoCloseable {
     public ChatMessage login(String username, char[] password) throws IOException {
         SSLSocket s = requireSocket();
         writeLine(JsonCodec.encode(ChatMessage.login(username, password)));
-        return awaitResult(s, MessageType.LOGIN_RESULT, "Login timed out");
+        ChatMessage result = awaitResult(s, MessageType.LOGIN_RESULT, "Login timed out");
+        if (Boolean.TRUE.equals(result.getSuccess())) {
+            this.username = username;
+        }
+        return result;
     }
 
     /**
@@ -225,6 +233,43 @@ public final class ChatClient implements AutoCloseable {
         writeLine(JsonCodec.encode(ChatMessage.groupCreate(name, members)));
     }
 
+    /** Asks the server for users matching {@code query}; hits arrive as {@code search_result} then {@code search_end}. */
+    public void searchUsers(String query) throws IOException {
+        writeLine(JsonCodec.encode(ChatMessage.userSearch(query)));
+    }
+
+    /** Sends a friend request; both sides then receive a {@code friend} line with the new relation. */
+    public void sendFriendRequest(String username) throws IOException {
+        writeLine(JsonCodec.encode(ChatMessage.friendRequest(username)));
+    }
+
+    /** Accepts or declines the pending request from {@code requester}. */
+    public void respondFriendRequest(String requester, boolean accept) throws IOException {
+        writeLine(JsonCodec.encode(ChatMessage.friendResponse(requester, accept)));
+    }
+
+    /**
+     * Uploads a ready-made avatar image (at most 256 KB) into the logged-in user's own avatar conversation
+     * and returns its file id; pass that id to {@link #updateProfile} to publish it. Returns after
+     * {@code file_end} like {@link #uploadFile}; the server handles this connection's lines in order, so a
+     * profile update sent next is processed after the upload completes.
+     */
+    public String uploadAvatar(Path png) throws IOException {
+        String me = username;
+        if (me == null) {
+            throw new IllegalStateException("Not logged in");
+        }
+        if (Files.size(png) > MAX_AVATAR_BYTES) {
+            throw new IllegalArgumentException("Ảnh đại diện vượt quá 256 KB");
+        }
+        return uploadFile(ConversationIds.avatar(me), png, AVATAR_KIND);
+    }
+
+    /** Changes the display name and/or avatar; a null argument keeps the current value. */
+    public void updateProfile(String displayName, String avatarFileId) throws IOException {
+        writeLine(JsonCodec.encode(ChatMessage.profileUpdate(displayName, avatarFileId)));
+    }
+
     /** Sends chunks on the caller's thread; text sends may continue between chunks. */
     public String uploadFile(String conversationId, Path file, String kind) throws IOException {
         long size = Files.size(file);
@@ -234,7 +279,11 @@ public final class ChatClient implements AutoCloseable {
         if (size <= 0) {
             throw new IllegalArgumentException("File rỗng");
         }
-        if (!List.of("image", "video", "audio", "file").contains(kind)) {
+        // The avatar kind is only valid for an avatar conversation; every other kind keeps its old rule.
+        boolean validKind = AVATAR_KIND.equals(kind)
+                ? ConversationIds.isAvatar(conversationId)
+                : List.of("image", "video", "audio", "file").contains(kind);
+        if (!validKind) {
             throw new IllegalArgumentException("Loại file không hợp lệ");
         }
         String fileId = UUID.randomUUID().toString();

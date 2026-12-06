@@ -174,6 +174,76 @@ class ChatClientExtTest {
         }
     }
 
+    @Test void searchUsersDeliversResultsThenEnd() throws Exception {
+        try (ChatPeers env = new ChatPeers(dir.resolve("data"))) {
+            var an = env.login("an");
+            an.client.searchUsers("binh");
+            var hit = an.awaitType("search_result");
+            assertEquals("binh", hit.getUsername());
+            assertEquals("none", hit.getRelation());
+            assertEquals("binh", an.awaitType("search_end").getQuery());
+        }
+    }
+
+    @Test void friendRequestAndAcceptRoundTrip() throws Exception {
+        try (ChatPeers env = new ChatPeers(dir.resolve("data"))) {
+            var an = env.login("an");
+            var binh = env.login("binh");
+            an.client.sendFriendRequest("binh");
+            var incoming = binh.await(m -> "friend".equals(m.getType()) && "an".equals(m.getUsername()));
+            assertEquals("incoming", incoming.getRelation());
+            var outgoing = an.await(m -> "friend".equals(m.getType()) && "binh".equals(m.getUsername()));
+            assertEquals("outgoing", outgoing.getRelation());
+
+            binh.client.respondFriendRequest("an", true);
+            assertEquals("friends", an.await(m -> "friend".equals(m.getType())
+                    && "binh".equals(m.getUsername()) && "friends".equals(m.getRelation())).getRelation());
+            assertEquals("friends", binh.await(m -> "friend".equals(m.getType())
+                    && "an".equals(m.getUsername()) && "friends".equals(m.getRelation())).getRelation());
+            // Friendship now lets a direct message through.
+            an.client.sendTo("dm:an:binh", "Xin chào");
+            assertEquals("Xin chào", binh.awaitType("message").getContent());
+        }
+    }
+
+    @Test void uploadAvatarAndUpdateProfileReachFriendWhoCanDownload() throws Exception {
+        try (ChatPeers env = ChatPeers.withFriends(dir.resolve("data"), "an", "binh")) {
+            var an = env.login("an");
+            var binh = env.login("binh");
+            byte[] png = new byte[4_000];
+            new Random(7).nextBytes(png);
+            Path source = Files.write(dir.resolve("avatar.png"), png);
+            String fileId = an.client.uploadAvatar(source);
+            assertTrue(com.example.securechat.model.ConversationIds.isValidFileId(fileId));
+            an.client.updateProfile("An Nguyễn", fileId);
+            var profile = binh.await(m -> "profile".equals(m.getType()) && "an".equals(m.getUsername()));
+            assertEquals("An Nguyễn", profile.getDisplayName());
+            assertEquals(fileId, profile.getAvatarFileId());
+            Path output = dir.resolve("friend-avatar.png");
+            assertEquals(output, binh.client.download(fileId, output).get(10, TimeUnit.SECONDS));
+            assertArrayEquals(png, Files.readAllBytes(output));
+        }
+    }
+
+    @Test void uploadAvatarRejectsOversizedFileLocally() throws Exception {
+        Path large = Files.write(dir.resolve("big.png"), new byte[262_144 + 1]);
+        try (ChatPeers env = new ChatPeers(dir.resolve("data"))) {
+            var an = env.login("an");
+            assertThrows(IllegalArgumentException.class, () -> an.client.uploadAvatar(large));
+            // Nothing was sent, so the connection still works and no avatar_too_large came back.
+            an.client.sendTo("lobby", "vẫn kết nối");
+            assertEquals("vẫn kết nối", an.awaitType("message").getContent());
+        }
+    }
+
+    @Test void avatarKindIsRejectedOutsideAnAvatarConversation() throws Exception {
+        Path file = Files.write(dir.resolve("a.png"), new byte[] {1, 2, 3});
+        try (ChatPeers env = new ChatPeers(dir.resolve("data"))) {
+            var an = env.login("an");
+            assertThrows(IllegalArgumentException.class, () -> an.client.uploadFile("lobby", file, "avatar"));
+        }
+    }
+
     @Test void registerWaitsForRegisterResult() throws Exception {
         try (ControlledTlsServer server = new ControlledTlsServer(); ChatClient client = new ChatClient(TestTls.client())) {
             client.connect("localhost", server.port(), Protocol.CONNECT_TIMEOUT_MS);
