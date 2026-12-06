@@ -124,7 +124,7 @@ Trên màn hình đăng nhập của giao diện, chọn **Chưa có tài khoả
 
 ## 9. Kiểm thử
 
-Chạy toàn bộ **142 test** tự động, gồm 75 test gốc và các test hội thoại, media, client và 11 tiêu chí đầu-cuối:
+Chạy toàn bộ **336 test** tự động (đếm từ `target/surefire-reports` sau `mvn -q test` trên nhánh `feat/zalo-social`), gồm test hội thoại, media, client, 11 tiêu chí đầu-cuối và tính năng bạn bè/hồ sơ:
 
 ```powershell
 mvn -q test
@@ -204,7 +204,7 @@ Phân công agent và các quyết định tích hợp nằm tại [`docs/agent-
 - Gửi tin hoặc file vào DM khi chưa là bạn: server trả lỗi `NOT_FRIENDS`, khung chat hiện `Hai bạn chưa là bạn bè`.
 - Tạo nhóm: mọi thành viên được mời phải là bạn của người tạo, nếu không server trả `NOT_FRIENDS`.
 - Không đổi: Phòng chung mở cho mọi người; trạng thái online vẫn gửi cho tất cả; luật file theo từng hội thoại (dung lượng, loại file, nhóm/phòng chung).
-- Lịch sử DM cũ giữa hai thành viên vẫn đọc được. Không có bước chuyển DM cũ thành quan hệ bạn bè.
+- Lịch sử DM cũ vẫn nằm trên server và chỉ hiện lại trong ứng dụng khi hai người đã là bạn bè (người lạ không thấy DM trong danh sách hội thoại). Không có bước chuyển DM cũ thành quan hệ bạn bè.
 - Tài khoản mẫu `an`, `binh`, `chi` ban đầu chưa có bạn. Để thử DM: tìm `@binh` (hoặc tên), bấm **Kết bạn**; bên kia bấm **Đồng ý** trong mục **Lời mời kết bạn** (mục này hiển thị in hoa).
 
 **Tìm kiếm** (nút **Thêm bạn**, ô **Tìm theo ID hoặc tên**)
@@ -221,19 +221,20 @@ Phân công agent và các quyết định tích hợp nằm tại [`docs/agent-
 
 **Hồ sơ** (**Hồ sơ của tôi**)
 
-- **Tên hiển thị** (`Tên hiển thị`): 1–30 ký tự sau khi bỏ khoảng trắng đầu/cuối, không chứa ký tự điều khiển. Mặc định là username. Giá trị sai bị server từ chối với `INVALID_PROFILE`.
-- **Đổi ảnh đại diện**: GUI cắt và thu ảnh thành PNG 128×128, tối đa 256 KB, rồi gửi qua kênh truyền file TLS sẵn có vào hội thoại `avatar:<username>`. Sau đó client gửi `profile_update`. Chưa có ảnh thì vẫn hiện chữ cái đại diện.
-- Mọi người đăng nhập đều xem được hồ sơ của người khác (kể cả khi chưa là bạn). Chỉ chủ tài khoản mới đổi được ảnh; tải lên `avatar:<người khác>` bị từ chối với `NOT_MEMBER`.
+- **Tên hiển thị** (`Tên hiển thị`): 1–30 ký tự Unicode (đếm theo code point, một emoji là một ký tự) sau khi bỏ khoảng trắng đầu/cuối, không chứa ký tự điều khiển. Mặc định là username. Giá trị sai bị server từ chối với `INVALID_PROFILE`.
+- **Đổi ảnh đại diện**: GUI cắt và thu ảnh thành PNG 128×128, tối đa 256 KB, rồi gửi qua kênh truyền file TLS sẵn có vào hội thoại `avatar:<username>`. Server kiểm tra khi nhận xong: phải là PNG (đúng chữ ký 8 byte) và IHDR khai báo rộng/cao tối đa 128, nếu không trả `FILE_INVALID` và xóa file. Sau đó client gửi `profile_update`. Chưa có ảnh thì vẫn hiện chữ cái đại diện.
+- Tên hiển thị và ảnh đại diện hiển thị cho mọi người đăng nhập (kể cả khi chưa là bạn): trong Phòng chung, trong nhóm và trong kết quả tìm kiếm. Server gửi hồ sơ mới tới mọi người đang online ngay khi đổi, và gửi hồ sơ đã chỉnh sửa của những người khác khi bạn đăng nhập. Chỉ chủ tài khoản mới đổi được ảnh; tải lên `avatar:<người khác>` bị từ chối với `NOT_MEMBER`.
 - Dữ liệu lưu tại `data/profiles.json` và `data/friends.json`, ghi qua file tạm rồi đổi tên nguyên tử. Thư mục `data/` đã nằm trong `.gitignore`.
 
 **Giao thức**
 
 - Mỗi quan hệ và mỗi hồ sơ gửi trong một dòng riêng (`friend`, `profile`), nên dòng không vượt 4096 byte dù có nhiều bạn.
-- Khi đăng nhập, server gửi hồ sơ của chính mình, rồi một dòng `friend` cho mỗi quan hệ, cuối cùng là `friend_list_end`.
+- Khi đăng nhập, server gửi hồ sơ của chính mình, rồi một dòng `friend` cho mỗi quan hệ, sau đó `friend_list_end`, cuối cùng là một dòng `profile` cho mỗi người khác đã đổi tên hiển thị hoặc ảnh đại diện (người còn hồ sơ mặc định không được gửi).
+- Khi `profile_update` thành công, dòng `profile` được gửi tới mọi người đang online (người gửi nhận đúng một lần), không chỉ bạn bè.
 
 **Kiểm thử**
 
-- `mvn -q test` trên nhánh này: **326 test, 0 failure** (đếm bằng số annotation `@Test` trong `src/test`). Mục 9 vẫn ghi số cũ 142 của bản trước.
+- `mvn -q test` trên nhánh này: **336 test, 0 failure** (đếm từ `target/surefire-reports`), khớp với con số ở mục 9.
 - Test mới cho tính năng này: `ChatServerFriendTest`, `ChatServerProfileTest`, `ChatClientExtTest`, `ChatStateTest`, `AvatarImagesTest`.
 - Chưa kiểm tra bằng tay: các thao tác GUI của kết bạn, tìm kiếm và hồ sơ. Trạng thái nằm tại [`docs/acceptance-zalo.md`](docs/acceptance-zalo.md) (**Chờ kiểm tra thủ công**).
 
