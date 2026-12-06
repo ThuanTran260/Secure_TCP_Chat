@@ -43,7 +43,8 @@ public final class HistoryStore {
             while ((line = reader.readLine()) != null) {
                 try {
                     ChatMessage m = JsonCodec.decode(line);
-                    if (!"message".equals(m.getType())) continue;
+                    // Chat messages and group notices are history; other lines in the file are not replayed.
+                    if (!"message".equals(m.getType()) && !"group_notice".equals(m.getType())) continue;
                     if (!conversationId.equals(m.getTo())) continue;
                     if (tail.size() == limit) tail.removeFirst();
                     tail.addLast(m);

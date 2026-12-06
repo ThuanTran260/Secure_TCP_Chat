@@ -53,6 +53,7 @@ public final class ChatServer {
     private final FriendStore friends;
     private final FileStore files;
     private final FileTransfers fileTransfers;
+    private final GroupCommands groupCommands = new GroupCommands(this);
     private final ClientRegistry registry = new ClientRegistry();
     private final AtomicInteger nextId = new AtomicInteger(1);
 
@@ -181,6 +182,7 @@ public final class ChatServer {
     FriendStore friends() { return friends; }
     FileStore files() { return files; }
     FileTransfers fileTransfers() { return fileTransfers; }
+    GroupCommands groupCommands() { return groupCommands; }
 
     /**
      * Read ACL (history and file downloads). An avatar is readable by any authenticated user; who may

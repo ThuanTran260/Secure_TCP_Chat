@@ -336,6 +336,14 @@ final class ClientHandler implements Runnable {
                 return handleChat(session, message);
             case GROUP_CREATE:
                 return handleGroupCreate(session, message);
+            case GROUP_ADD:
+                return groupResult(session, server.groupCommands().add(session.username(), message));
+            case GROUP_REMOVE:
+                return groupResult(session, server.groupCommands().remove(session.username(), message));
+            case GROUP_LEAVE:
+                return groupResult(session, server.groupCommands().leave(session.username(), message));
+            case GROUP_RENAME:
+                return groupResult(session, server.groupCommands().rename(session.username(), message));
             case HISTORY_REQUEST:
                 return handleHistory(session, message);
             case USER_SEARCH:
@@ -417,6 +425,11 @@ final class ClientHandler implements Runnable {
         }
         server.deliver(group.id(), JsonCodec.encode(ChatMessage.groupInfo(group.id(), group.name(), group.members(), group.owner())));
         return null;
+    }
+
+    /** Turns a {@link GroupCommands} result into the reply: null means the change was applied. */
+    private String groupResult(ClientSession session, String errorCode) {
+        return errorCode == null ? null : reply(session, errorCode);
     }
 
     /** Answers a {@code user_search} with up to ten {@code search_result} lines and a {@code search_end}. */
