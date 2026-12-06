@@ -42,6 +42,7 @@ final class ClientHandler implements Runnable {
 
     /** Search query length bounds (after trimming) and the number of hits returned. */
     private static final int MAX_QUERY_LENGTH = 30;
+    private static final int FILE_LIST_LIMIT = 200;
     private static final int MAX_SEARCH_RESULTS = 10;
 
     /** Register throttle key: one bucket per IP; '*' can never appear in a valid username. */
@@ -344,6 +345,8 @@ final class ClientHandler implements Runnable {
                 return groupResult(session, server.groupCommands().rename(session.username(), message));
             case HISTORY_REQUEST:
                 return handleHistory(session, message);
+            case FILE_LIST_REQUEST:
+                return handleFileList(session, message);
             case USER_SEARCH:
                 return handleSearch(session, message);
             case FRIEND_REQUEST:
@@ -522,6 +525,22 @@ final class ClientHandler implements Runnable {
             if (!session.enqueueBulk(line, Duration.ofSeconds(30))) return ChatServer.REASON_SEND_QUEUE_FULL;
         }
         return sendChecked(session, ChatMessage.historyEnd(to)) ? null : ChatServer.REASON_SEND_QUEUE_FULL;
+    }
+
+    /** Lists the completed files of a group or DM the user can read; the lobby has no shared-file list. */
+    private String handleFileList(ClientSession session, ChatMessage message) throws IOException {
+        String to = message.getTo();
+        String error = ConversationIds.isLobby(to) ? "UNKNOWN_CONVERSATION"
+                : server.conversationError(session.username(), to);
+        if (error != null) return reply(session, error, null, to);
+        for (FileStore.StoredFile file : server.files().list(to, FILE_LIST_LIMIT)) {
+            FileStore.FileMeta meta = file.meta();
+            String line = JsonCodec.encode(ChatMessage.fileInfo(to, meta.fileId(), meta.fileName(), meta.mime(),
+                    meta.size(), meta.kind(), meta.uploader(), file.uploadedAt()));
+            // Up to 200 lines: bulk enqueue keeps room for ordinary messages, like history replies.
+            if (!session.enqueueBulk(line, Duration.ofSeconds(30))) return ChatServer.REASON_SEND_QUEUE_FULL;
+        }
+        return sendChecked(session, ChatMessage.fileListEnd(to)) ? null : ChatServer.REASON_SEND_QUEUE_FULL;
     }
 
     private static String conversation(ChatMessage message) {

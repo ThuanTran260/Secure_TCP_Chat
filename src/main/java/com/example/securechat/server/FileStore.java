@@ -9,12 +9,17 @@ import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Optional;
 
 /** UUID-addressed attachments with exact-length, sequential uploads. */
 public final class FileStore {
     public record FileMeta(String fileId, String conversationId, String uploader, String fileName,
                            String mime, long size, String kind) {}
+    /** A completed upload with the time it finished (epoch millis). */
+    public record StoredFile(FileMeta meta, long uploadedAt) {}
     private static final ObjectMapper JSON = new ObjectMapper();
     private final Path dir;
 
@@ -45,6 +50,30 @@ public final class FileStore {
         if (!Files.isRegularFile(file) || !Files.isRegularFile(path(fileId, ".bin"))) return Optional.empty();
         FileMeta meta = JSON.readValue(file.toFile(), FileMeta.class);
         return fileId.equals(meta.fileId()) ? Optional.of(meta) : Optional.empty();
+    }
+
+    /**
+     * Completed files of one conversation, newest first by the stored file's last-modified time (ties by
+     * file id), at most {@code limit}. Unreadable or mismatched entries are skipped, not fatal.
+     */
+    public synchronized List<StoredFile> list(String conversationId, int limit) throws IOException {
+        List<StoredFile> found = new ArrayList<>();
+        try (var paths = Files.list(dir)) {
+            for (Path json : paths.filter(p -> p.getFileName().toString().endsWith(".json")).toList()) {
+                String name = json.getFileName().toString();
+                try {
+                    Optional<FileMeta> meta = meta(name.substring(0, name.length() - ".json".length()));
+                    if (meta.isEmpty() || !meta.get().conversationId().equals(conversationId)) continue;
+                    long uploadedAt = Files.getLastModifiedTime(path(meta.get().fileId(), ".bin")).toMillis();
+                    found.add(new StoredFile(meta.get(), uploadedAt));
+                } catch (IOException | RuntimeException e) {
+                    // A damaged or concurrently removed entry must not hide the other files.
+                }
+            }
+        }
+        found.sort(Comparator.comparingLong(StoredFile::uploadedAt).reversed()
+                .thenComparing(f -> f.meta().fileId()));
+        return found.subList(0, Math.min(Math.max(limit, 0), found.size()));
     }
 
     public InputStream open(String fileId) throws IOException { return Files.newInputStream(path(fileId, ".bin")); }

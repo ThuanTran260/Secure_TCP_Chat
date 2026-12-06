@@ -12,6 +12,7 @@ import java.time.Duration;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
@@ -41,6 +42,62 @@ class ChatServerFileTest extends ServerFeatureTestSupport {
         chi.send(ChatMessage.fileGet(fileId));
         assertEquals(fileId, error(chi, "NOT_MEMBER").getFileId());
         assertNoMessage(chi, m -> "file_chunk".equals(m.getType()) || "message".equals(m.getType()));
+    }
+
+    @Test void fileListForGroupMember() throws Exception {
+        RawTlsClient an = loginReady("an"), binh = loginReady("binh");
+        befriend(an, "an", binh, "binh");
+        an.send(ChatMessage.groupCreate("Nhóm file", List.of("binh")));
+        String groupId = await(an, m -> "group_info".equals(m.getType())).getTo();
+        String first = upload(an, groupId, bytes(10));
+        fileMessage(an, first);
+        String second = upload(an, groupId, bytes(20));
+        fileMessage(an, second);
+        String dmFile = upload(an, "dm:an:binh", bytes(30));
+        fileMessage(an, dmFile);
+        binh.send(ChatMessage.fileListRequest(groupId));
+        Set<String> listed = new HashSet<>();
+        ChatMessage info;
+        while ("file_info".equals((info = await(binh, m -> "file_info".equals(m.getType())
+                || "file_list_end".equals(m.getType()))).getType())) {
+            assertEquals(groupId, info.getTo());
+            assertEquals("an", info.getFrom());
+            assertEquals("data.bin", info.getFileName());
+            assertEquals("file", info.getKind());
+            assertNotNull(info.getTimestamp());
+            listed.add(info.getFileId());
+        }
+        assertEquals(groupId, info.getTo());
+        assertEquals(Set.of(first, second), listed);
+        binh.send(ChatMessage.fileListRequest("dm:an:binh"));
+        assertEquals(dmFile, await(binh, m -> "file_info".equals(m.getType())).getFileId());
+        assertEquals("dm:an:binh", await(binh, m -> "file_list_end".equals(m.getType())).getTo());
+    }
+
+    @Test void fileListDeniedForNonMember() throws Exception {
+        RawTlsClient an = loginReady("an"), binh = loginReady("binh"), chi = loginReady("chi");
+        befriend(an, "an", binh, "binh");
+        an.send(ChatMessage.groupCreate("Nhóm kín", List.of("binh")));
+        String groupId = await(an, m -> "group_info".equals(m.getType())).getTo();
+        fileMessage(an, upload(an, groupId, bytes(10)));
+        chi.send(ChatMessage.fileListRequest(groupId));
+        error(chi, "NOT_MEMBER");
+        chi.send(ChatMessage.fileListRequest("dm:an:binh"));
+        error(chi, "NOT_MEMBER");
+        assertNoMessage(chi, m -> "file_info".equals(m.getType()) || "file_list_end".equals(m.getType()));
+    }
+
+    @Test void fileListRejectsLobbyAndAvatar() throws Exception {
+        RawTlsClient an = loginReady("an");
+        an.send(ChatMessage.fileListRequest("lobby"));
+        error(an, "UNKNOWN_CONVERSATION");
+        an.send(ChatMessage.fileListRequest("avatar:an"));
+        error(an, "UNKNOWN_CONVERSATION");
+        an.send(ChatMessage.fileListRequest("group:" + UUID.randomUUID()));
+        error(an, "UNKNOWN_CONVERSATION");
+        an.send(ChatMessage.fileListRequest(null));
+        error(an, "UNKNOWN_CONVERSATION");
+        assertNoMessage(an, m -> "file_info".equals(m.getType()) || "file_list_end".equals(m.getType()));
     }
 
     @Test void oversizeDeclaredRejectedAndConnectionRemainsUsable() throws Exception {
