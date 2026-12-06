@@ -20,7 +20,8 @@ import java.util.function.Predicate;
  * <p>Every change runs under one dedicated lock, from validation to the last delivery, so all members see
  * changes in the same order. The lock is never the {@link GroupStore} monitor: {@code ChatServer.publish}
  * takes the history lock and then reads the store, so holding the store monitor while publishing would
- * deadlock. Lock order is this lock, then history, then groups.
+ * deadlock. Lock order is this lock, then history, then groups, and this lock, then the friends monitor;
+ * never acquire this lock while holding the friends, history or groups monitor.
  */
 final class GroupCommands {
 
@@ -35,8 +36,9 @@ final class GroupCommands {
 
     /** Creates a group owned by the actor and sends its first {@code group_info} to the members. */
     String create(String actor, ChatMessage request) {
-        String name = request.getGroupName();
-        if (name == null || name.isBlank() || name.length() > MAX_NAME_LENGTH || request.getMembers() == null) {
+        // The 1-50 character rule applies after trim, like rename and GroupStore.
+        String name = request.getGroupName() == null ? null : request.getGroupName().trim();
+        if (name == null || name.isEmpty() || name.length() > MAX_NAME_LENGTH || request.getMembers() == null) {
             return "INVALID_GROUP";
         }
         synchronized (lock) {
@@ -55,7 +57,7 @@ final class GroupCommands {
             List<String> membership = new ArrayList<>();
             membership.add(actor);
             membership.addAll(invited);
-            if (!fits(ChatMessage.groupInfo(ConversationIds.newGroupId(), name.trim(), membership, actor))) {
+            if (!fits(ChatMessage.groupInfo(ConversationIds.newGroupId(), name, membership, actor))) {
                 return "INVALID_GROUP";
             }
             GroupStore.Group group;

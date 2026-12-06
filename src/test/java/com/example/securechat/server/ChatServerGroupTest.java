@@ -45,6 +45,16 @@ class ChatServerGroupTest extends ServerFeatureTestSupport {
         assertEquals("an", forBinh.getOwner());
     }
 
+    @Test void createAcceptsFiftyCharacterNameWithSurroundingSpaces() throws Exception {
+        RawTlsClient an = loginReady("an"), binh = loginReady("binh");
+        befriend(an, "an", binh, "binh");
+        String name = "x".repeat(50);
+        an.send(ChatMessage.groupCreate("  " + name + "  ", List.of("binh")));
+        assertEquals(name, await(an, m -> "group_info".equals(m.getType())).getGroupName());
+        an.send(ChatMessage.groupCreate("y".repeat(51), List.of("binh")));
+        error(an, "INVALID_GROUP");
+    }
+
     @Test void memberAddsOwnFriend() throws Exception {
         RawTlsClient an = loginReady("an"), binh = loginReady("binh"), chi = loginReady("chi");
         befriend(an, "an", binh, "binh");
