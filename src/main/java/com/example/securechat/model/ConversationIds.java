@@ -27,6 +27,26 @@ public final class ConversationIds {
                 && parts[1].compareTo(parts[2]) < 0;
     }
 
+    /** Identifier of a user's avatar image, scoped to its owner. */
+    public static String avatar(String username) {
+        String a = normalize(username);
+        if (!validUsername(a)) {
+            throw new IllegalArgumentException("Avatar conversation requires a valid username");
+        }
+        return "avatar:" + a;
+    }
+
+    public static boolean isAvatar(String id) {
+        if (id == null || !id.startsWith("avatar:")) return false;
+        String owner = id.substring(7);
+        return validUsername(owner) && normalize(owner).equals(owner);
+    }
+
+    public static String avatarOwner(String id) {
+        if (!isAvatar(id)) throw new IllegalArgumentException("Invalid avatar conversation identifier");
+        return id.substring(7);
+    }
+
     public static boolean isGroup(String id) {
         return id != null && id.startsWith("group:") && isValidFileId(id.substring(6));
     }

@@ -29,6 +29,12 @@ public final class ChatMessage {
     private List<String> onlineUsers;
     private String groupName;
     private Boolean history;
+    private String displayName;
+    private String avatarFileId;
+    /** One of none, outgoing, incoming, friends. */
+    private String relation;
+    private String query;
+    private Boolean accept;
 
     public ChatMessage() {
     }
@@ -200,6 +206,71 @@ public final class ChatMessage {
         return m;
     }
 
+    public static ChatMessage userSearch(String query) {
+        ChatMessage m = new ChatMessage(MessageType.USER_SEARCH);
+        m.query = query;
+        return m;
+    }
+
+    /** One search hit; {@code relation} is relative to the searching user. */
+    public static ChatMessage searchResult(String username, String displayName, String avatarFileId, String relation) {
+        ChatMessage m = new ChatMessage(MessageType.SEARCH_RESULT);
+        m.username = username;
+        m.displayName = displayName;
+        m.avatarFileId = avatarFileId;
+        m.relation = relation;
+        return m;
+    }
+
+    public static ChatMessage searchEnd(String query) {
+        ChatMessage m = new ChatMessage(MessageType.SEARCH_END);
+        m.query = query;
+        return m;
+    }
+
+    public static ChatMessage friendRequest(String to) {
+        ChatMessage m = new ChatMessage(MessageType.FRIEND_REQUEST);
+        m.to = to;
+        return m;
+    }
+
+    /** Answer to a pending request; {@code requester} travels in {@code to}. */
+    public static ChatMessage friendResponse(String requester, boolean accept) {
+        ChatMessage m = new ChatMessage(MessageType.FRIEND_RESPONSE);
+        m.to = requester;
+        m.accept = accept;
+        return m;
+    }
+
+    /** One friend-list line; {@code relation} is one of none, outgoing, incoming, friends. */
+    public static ChatMessage friend(String username, String displayName, String avatarFileId, String relation) {
+        ChatMessage m = new ChatMessage(MessageType.FRIEND);
+        m.username = username;
+        m.displayName = displayName;
+        m.avatarFileId = avatarFileId;
+        m.relation = relation;
+        return m;
+    }
+
+    public static ChatMessage friendListEnd() {
+        return new ChatMessage(MessageType.FRIEND_LIST_END);
+    }
+
+    public static ChatMessage profileUpdate(String displayName, String avatarFileId) {
+        ChatMessage m = new ChatMessage(MessageType.PROFILE_UPDATE);
+        m.displayName = displayName;
+        m.avatarFileId = avatarFileId;
+        return m;
+    }
+
+    public static ChatMessage profile(String username, String displayName, String avatarFileId) {
+        ChatMessage m = new ChatMessage(MessageType.PROFILE);
+        m.username = username;
+        m.displayName = displayName;
+        m.avatarFileId = avatarFileId;
+        return m;
+    }
+
     /** Returns an independent message object while sharing immutable field values and lists. */
     public ChatMessage copy() {
         ChatMessage m = new ChatMessage();
@@ -224,6 +295,11 @@ public final class ChatMessage {
         m.onlineUsers = onlineUsers;
         m.groupName = groupName;
         m.history = history;
+        m.displayName = displayName;
+        m.avatarFileId = avatarFileId;
+        m.relation = relation;
+        m.query = query;
+        m.accept = accept;
         return m;
     }
 
@@ -294,6 +370,21 @@ public final class ChatMessage {
 
     public Boolean getHistory() { return history; }
     public void setHistory(Boolean history) { this.history = history; }
+
+    public String getDisplayName() { return displayName; }
+    public void setDisplayName(String displayName) { this.displayName = displayName; }
+
+    public String getAvatarFileId() { return avatarFileId; }
+    public void setAvatarFileId(String avatarFileId) { this.avatarFileId = avatarFileId; }
+
+    public String getRelation() { return relation; }
+    public void setRelation(String relation) { this.relation = relation; }
+
+    public String getQuery() { return query; }
+    public void setQuery(String query) { this.query = query; }
+
+    public Boolean getAccept() { return accept; }
+    public void setAccept(Boolean accept) { this.accept = accept; }
 
     /** Never prints passwords or attachment payloads. */
     @Override

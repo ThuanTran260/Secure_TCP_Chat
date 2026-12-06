@@ -35,4 +35,29 @@ class ConversationIdsTest {
         assertTrue(ConversationIds.isLobby("lobby"));
         assertFalse(ConversationIds.isLobby(null));
     }
+
+    @Test void avatarIdsRoundTrip() {
+        String id = ConversationIds.avatar(" An ");
+        assertEquals("avatar:an", id);
+        assertTrue(ConversationIds.isAvatar(id));
+        assertEquals("an", ConversationIds.avatarOwner(id));
+        assertFalse(ConversationIds.isDm(id));
+        assertFalse(ConversationIds.isGroup(id));
+        assertFalse(ConversationIds.isLobby(id));
+        assertFalse(ConversationIds.isAvatar("avatar:An"));
+        assertFalse(ConversationIds.isAvatar("avatar:"));
+        assertFalse(ConversationIds.isAvatar("avatar:an:binh"));
+        assertFalse(ConversationIds.isAvatar("avatar:../an"));
+        assertFalse(ConversationIds.isAvatar("dm:an:binh"));
+        assertFalse(ConversationIds.isAvatar(null));
+        assertThrows(IllegalArgumentException.class, () -> ConversationIds.avatarOwner("avatar:../an"));
+    }
+
+    @Test void avatarIdRejectsInvalidUsername() {
+        assertThrows(IllegalArgumentException.class, () -> ConversationIds.avatar(null));
+        assertThrows(IllegalArgumentException.class, () -> ConversationIds.avatar("  "));
+        assertThrows(IllegalArgumentException.class, () -> ConversationIds.avatar("an:chi"));
+        assertThrows(IllegalArgumentException.class, () -> ConversationIds.avatar("../an"));
+        assertThrows(IllegalArgumentException.class, () -> ConversationIds.avatar("a n"));
+    }
 }
