@@ -41,6 +41,15 @@ class ProfileStoreTest {
         assertEquals("x".repeat(30), store.update("an", "x".repeat(30), null).displayName());
     }
 
+    @Test void displayNameLengthCountsCodePointsNotUtf16Units() throws Exception {
+        ProfileStore store = new ProfileStore(dir.resolve("profiles.json"));
+        String thirty = "😀".repeat(30);
+        assertEquals(60, thirty.length());
+        assertEquals(thirty, store.update("an", thirty, null).displayName());
+        assertThrows(IllegalArgumentException.class, () -> store.update("an", "😀".repeat(31), null));
+        assertEquals(thirty, store.get("an").displayName());
+    }
+
     @Test void searchKeyStripsVietnameseAccents() {
         assertEquals("duc binh", ProfileStore.searchKey("Đức Bình"));
         assertEquals("dang", ProfileStore.searchKey("đĂng"));

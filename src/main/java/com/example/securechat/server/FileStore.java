@@ -61,6 +61,12 @@ public final class FileStore {
         return name.substring(0, Math.min(120, name.length()));
     }
 
+    /** Content check run on a completed upload before it is stored. */
+    @FunctionalInterface
+    public interface PartCheck {
+        void check(Path part) throws IOException;
+    }
+
     public final class Upload {
         private final FileMeta meta;
         private final OutputStream out;
@@ -80,9 +86,19 @@ public final class FileStore {
             nextIndex++;
         }
 
-        public synchronized FileMeta complete() throws IOException {
+        public FileMeta complete() throws IOException {
+            return complete(part -> { });
+        }
+
+        /**
+         * Finishes the upload after {@code check} has accepted the fully written temporary file. When the
+         * check throws {@link IllegalStateException} nothing is stored; the caller then aborts the upload,
+         * which deletes the temporary file.
+         */
+        public synchronized FileMeta complete(PartCheck check) throws IOException {
             if (closed || written != meta.size()) throw new IllegalStateException("Incomplete upload");
             out.close();
+            check.check(path(meta.fileId(), ".part"));
             try {
                 Files.move(path(meta.fileId(), ".part"), path(meta.fileId(), ".bin"));
                 JSON.writeValue(path(meta.fileId(), ".json").toFile(), meta);

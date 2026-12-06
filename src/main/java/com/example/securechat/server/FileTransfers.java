@@ -6,6 +6,9 @@ import com.example.securechat.model.ConversationIds;
 import com.example.securechat.model.JsonCodec;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Arrays;
 import java.util.Base64;
@@ -24,6 +27,10 @@ public final class FileTransfers {
     private static final Set<String> KINDS = Set.of("file", "image", "video", "audio");
     static final String AVATAR_KIND = "avatar";
     static final long MAX_AVATAR_BYTES = 256 * 1024;
+    static final int MAX_AVATAR_PIXELS = 128;
+    private static final byte[] PNG_SIGNATURE = {(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
+    private static final int IHDR_TYPE = 0x49484452; // "IHDR"
+    private static final int PNG_HEADER_BYTES = 24; // signature, chunk length, chunk type, width, height
     private static final Duration BULK_WAIT = Duration.ofSeconds(30);
     private final ChatServer server;
     private final Map<Integer, FileStore.Upload> uploads = new ConcurrentHashMap<>();
@@ -97,7 +104,8 @@ public final class FileTransfers {
         FileStore.Upload upload = uploads.get(session.id());
         try {
             if (upload == null || !upload.metadata().fileId().equals(message.getFileId())) throw new IllegalStateException();
-            FileStore.FileMeta meta = upload.complete();
+            FileStore.FileMeta meta = ConversationIds.isAvatar(upload.metadata().conversationId())
+                    ? upload.complete(FileTransfers::requireSmallPng) : upload.complete();
             uploads.remove(session.id(), upload);
             if (ConversationIds.isAvatar(meta.conversationId())) {
                 // An avatar is not a chat message: no history, no broadcast. Only the uploader gets the
@@ -110,6 +118,29 @@ public final class FileTransfers {
         } catch (IllegalArgumentException | IllegalStateException | IOException e) {
             abort(session.id());
             error(session, "FILE_INVALID", message, upload == null ? null : upload.metadata().conversationId());
+        }
+    }
+
+    /**
+     * Accepts only a PNG whose IHDR declares at most {@link #MAX_AVATAR_PIXELS} in each direction. Every
+     * client decodes avatars on its UI thread, so a file claiming huge dimensions must never be stored.
+     * Throws {@link IllegalStateException} for anything else.
+     */
+    static void requireSmallPng(Path file) throws IOException {
+        byte[] head = new byte[PNG_HEADER_BYTES];
+        try (InputStream in = Files.newInputStream(file)) {
+            if (in.readNBytes(head, 0, head.length) < head.length) throw new IllegalStateException("Avatar is not a PNG");
+        }
+        ByteBuffer buffer = ByteBuffer.wrap(head);
+        for (byte expected : PNG_SIGNATURE) {
+            if (buffer.get() != expected) throw new IllegalStateException("Avatar is not a PNG");
+        }
+        buffer.getInt(); // IHDR length; the type that follows is what identifies the chunk
+        if (buffer.getInt() != IHDR_TYPE) throw new IllegalStateException("Avatar is not a PNG");
+        int width = buffer.getInt();
+        int height = buffer.getInt();
+        if (width < 1 || height < 1 || width > MAX_AVATAR_PIXELS || height > MAX_AVATAR_PIXELS) {
+            throw new IllegalStateException("Avatar dimensions out of range");
         }
     }
 

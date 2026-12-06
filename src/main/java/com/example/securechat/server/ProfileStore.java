@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.text.Normalizer;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -35,6 +36,19 @@ public final class ProfileStore {
         return stored != null ? stored : new Profile(username, username, null);
     }
 
+    /** Profiles of every user who customised their display name or avatar, sorted by username. */
+    public synchronized List<Profile> customProfiles() {
+        return profiles.values().stream()
+                .filter(profile -> !isDefault(profile))
+                .sorted(Comparator.comparing(Profile::username))
+                .toList();
+    }
+
+    /** True when the profile is what {@link #get} would invent for a user who never edited it. */
+    static boolean isDefault(Profile profile) {
+        return profile.avatarFileId() == null && profile.username().equals(profile.displayName());
+    }
+
     /** A null displayName or avatarFileId keeps the current value; an invalid name is rejected. */
     public synchronized Profile update(String username, String displayName, String avatarFileId) throws IOException {
         Profile current = get(username);
@@ -51,11 +65,12 @@ public final class ProfileStore {
         return updated;
     }
 
-    /** Trims the name and enforces 1-30 characters without control characters. */
+    /** Trims the name and enforces 1-30 Unicode code points (as the profile dialog does) without control characters. */
     public static String normalizeDisplayName(String displayName) {
         if (displayName == null) throw new IllegalArgumentException("Display name is required");
         String name = displayName.strip();
-        if (name.isEmpty() || name.length() > MAX_DISPLAY_NAME || name.codePoints().anyMatch(Character::isISOControl)) {
+        if (name.isEmpty() || name.codePointCount(0, name.length()) > MAX_DISPLAY_NAME
+                || name.codePoints().anyMatch(Character::isISOControl)) {
             throw new IllegalArgumentException("Invalid display name");
         }
         return name;

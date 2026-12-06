@@ -293,9 +293,11 @@ final class ClientHandler implements Runnable {
     }
 
     /**
-     * Sends the user's own profile, one {@code friend} line per relationship and the end marker.
-     * Held under the friend store's lock so a concurrent request cannot slip a newer line in
-     * between the snapshot and the queued lines (a stale line would overwrite the newer state).
+     * Sends the user's own profile, one {@code friend} line per relationship, the end marker, and then one
+     * {@code profile} line for every other user with a customised display name or avatar, so lobby and group
+     * messages from non-friends show names and avatars. Held under the friend store's lock so a concurrent
+     * request or profile update cannot slip a newer line in between the snapshot and the queued lines
+     * (a stale line would overwrite the newer state).
      */
     private boolean sendSocialState(ClientSession session, String username) {
         ProfileStore.Profile own = server.profiles().get(username);
@@ -307,8 +309,15 @@ final class ClientHandler implements Runnable {
             for (Map.Entry<String, FriendStore.Relation> entry : relations) {
                 if (!sendChecked(session, server.friendLine(entry.getKey(), entry.getValue()))) return false;
             }
+            if (!sendChecked(session, ChatMessage.friendListEnd())) return false;
+            // At most one line per registered user (UserStore.MAX_USERS), well inside the send queue.
+            for (ProfileStore.Profile profile : server.profiles().customProfiles()) {
+                if (profile.username().equals(username)) continue;
+                if (!sendChecked(session, ChatMessage.profile(profile.username(), profile.displayName(),
+                        profile.avatarFileId()))) return false;
+            }
         }
-        return sendChecked(session, ChatMessage.friendListEnd());
+        return true;
     }
 
     private ChatMessage roster() {
@@ -479,9 +488,10 @@ final class ClientHandler implements Runnable {
     }
 
     /**
-     * Applies a display name and/or avatar change, then sends the stored profile to the sender and to
-     * every online friend. A null field keeps its current value. Taken under the friend store's lock
-     * (the same order as {@link #sendSocialState}) so two quick updates reach friends in order.
+     * Applies a display name and/or avatar change, then sends the stored profile to every online user,
+     * the sender included, so names and avatars show in the lobby and groups too. A null field keeps its
+     * current value. Taken under the friend store's lock (the same lock as {@link #sendSocialState}) so
+     * two quick updates reach everyone in order and a logging-in user never gets a stale snapshot.
      */
     private String handleProfileUpdate(ClientSession session, ChatMessage message) {
         String me = session.username();
@@ -496,10 +506,8 @@ final class ClientHandler implements Runnable {
             synchronized (server.friends()) {
                 ProfileStore.Profile updated = server.profiles().update(me, name, avatarFileId);
                 ChatMessage profile = ChatMessage.profile(me, updated.displayName(), updated.avatarFileId());
-                server.sendToUser(me, profile);
-                for (Map.Entry<String, FriendStore.Relation> entry : server.friends().relationsOf(me).entrySet()) {
-                    if (entry.getValue() == FriendStore.Relation.FRIENDS) server.sendToUser(entry.getKey(), profile);
-                }
+                // The line was size-checked above, and broadcast skips sessions that are not authenticated yet.
+                server.broadcast(profile);
             }
             return null;
         } catch (IllegalArgumentException e) {
