@@ -33,6 +33,8 @@ public final class AddFriendDialog extends Dialog<Void> {
         getDialogPane().getButtonTypes().add(new ButtonType("Đóng", ButtonBar.ButtonData.CANCEL_CLOSE));
         setOnShowing(event -> { searched = false; query.clear(); results.getChildren().clear(); });
         state.addListener(this::render);
+        // Result rows are built with letter avatars first; redraw them once a photo has downloaded.
+        avatars.addLoadListener(this::render);
     }
 
     /** Text of the result-row button for the relation between the viewer and that user. */

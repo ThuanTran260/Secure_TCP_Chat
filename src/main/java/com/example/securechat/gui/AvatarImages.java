@@ -7,9 +7,12 @@ import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import javafx.application.Platform;
 import javafx.scene.image.Image;
@@ -24,13 +27,13 @@ public final class AvatarImages {
     static final int SIZE = 128;
     private final ChatClient client;
     private final MediaCache cache;
-    private final Runnable onLoaded;
+    private final List<Runnable> loadListeners = new ArrayList<>();
     /** Decoded photos by file id; a null value marks an image that failed to load, so it is not retried. */
     private final Map<String, Image> loaded = new HashMap<>();
     private final Set<String> pending = new HashSet<>();
 
     public AvatarImages(ChatClient client, MediaCache cache, Runnable onLoaded) {
-        this.client = client; this.cache = cache; this.onLoaded = onLoaded;
+        this.client = client; this.cache = cache; loadListeners.add(onLoaded);
     }
 
     /** Centre-crops {@code data} to a square, scales it to 128x128 and encodes it as PNG. */
@@ -61,6 +64,9 @@ public final class AvatarImages {
         return result;
     }
 
+    /** Registers another view to redraw whenever an avatar photo finishes loading (FX thread). */
+    public void addLoadListener(Runnable listener) { loadListeners.add(Objects.requireNonNull(listener)); }
+
     /** The decoded photo, or null when there is none yet (missing, still downloading or unreadable). */
     public Image image(String fileId) {
         if (fileId == null || fileId.isBlank()) return null;
@@ -79,7 +85,7 @@ public final class AvatarImages {
                     if (!candidate.isError()) image = candidate;
                 }
                 loaded.put(fileId, image);
-                if (image != null) onLoaded.run();
+                if (image != null) List.copyOf(loadListeners).forEach(Runnable::run);
             }));
         } catch (RuntimeException invalidId) {
             pending.remove(fileId);

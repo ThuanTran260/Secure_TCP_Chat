@@ -34,17 +34,35 @@ class AvatarImagesTest {
         assertEquals('P', png[1]);
         // The 480px square cut from the middle spans x 80..560, so the red/blue edges
         // are mostly cropped away and green dominates the centre.
-        Color centre = new Color(result.getRGB(64, 64));
-        assertTrue(centre.getGreen() > 150 && centre.getRed() < 100 && centre.getBlue() < 100, "centre should be green: " + centre);
+        assertGreen(result, 64, 64);
+        // Distinguishes a crop from a plain squash: cropped x=40 maps to source x~230 (green) but a squash
+        // would map it to x=200 (red); likewise cropped x=88 is source x~410 (green) vs squashed x=440 (blue).
+        assertGreen(result, 40, 64);
+        assertGreen(result, 88, 64);
     }
 
-    @Test void portraitInputIsAlsoSquared() throws IOException {
+    @Test void portraitInputIsCentreCroppedToSquare() throws IOException {
+        // 100x300: red top third, green middle third, blue bottom third; the centre square is all green.
         BufferedImage tall = new BufferedImage(100, 300, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = tall.createGraphics();
+        g.setColor(Color.RED); g.fillRect(0, 0, 100, 100);
+        g.setColor(Color.GREEN); g.fillRect(0, 100, 100, 100);
+        g.setColor(Color.BLUE); g.fillRect(0, 200, 100, 100);
+        g.dispose();
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         ImageIO.write(tall, "png", out);
         BufferedImage result = ImageIO.read(new ByteArrayInputStream(AvatarImages.toAvatarPng(out.toByteArray())));
         assertEquals(128, result.getWidth());
         assertEquals(128, result.getHeight());
+        // A squash would show red near the top and blue near the bottom.
+        assertGreen(result, 64, 6);
+        assertGreen(result, 64, 64);
+        assertGreen(result, 64, 121);
+    }
+
+    private static void assertGreen(BufferedImage image, int x, int y) {
+        Color c = new Color(image.getRGB(x, y));
+        assertTrue(c.getGreen() > 150 && c.getRed() < 100 && c.getBlue() < 100, "pixel (" + x + "," + y + ") should be green: " + c);
     }
 
     @Test void nonImageBytesAreRejected() {
