@@ -3,17 +3,41 @@ package com.example.securechat.gui;
 import com.example.securechat.model.ChatMessage;
 import com.example.securechat.model.ConversationIds;
 import java.util.List;
+import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ChatStateTest {
-    @Test void userListBuildsLobbyAndOnlineSet() {
+    @Test void userListOnlyRefreshesOnlineSet() {
         ChatState state = new ChatState("an");
         state.apply(ChatMessage.userList(List.of("an", "binh", "chi"), List.of("an", "binh")));
-        assertEquals(List.of("lobby"), state.conversations().stream().map(ChatState.Conversation::id).toList());
-        assertEquals(List.of("an", "binh", "chi"), state.conversations().get(0).members());
+        assertTrue(state.conversations().isEmpty());
         assertTrue(state.isOnline("binh"));
         assertFalse(state.isOnline("chi"));
+        state.apply(ChatMessage.userList(List.of("an", "binh", "chi"), List.of("chi")));
+        assertFalse(state.isOnline("binh"));
+        assertTrue(state.isOnline("chi"));
+    }
+    @Test void noLobbyConversation() {
+        ChatState state = new ChatState("an");
+        assertTrue(state.conversations().isEmpty());
+        assertNull(state.opened());
+        state.apply(ChatMessage.userList(List.of("an", "binh"), List.of("an")));
+        assertTrue(state.conversations().isEmpty());
+        assertTrue(state.conversations().stream().noneMatch(c -> ConversationIds.LOBBY.equals(c.id())));
+    }
+    @Test void lobbyMessagesIgnored() {
+        ChatState state = new ChatState("an");
+        int[] notified = {0};
+        state.addListener(() -> notified[0]++);
+        state.apply(ChatMessage.chatIn("lobby", 2, "binh", "hello", 1));
+        ChatMessage broadcast = ChatMessage.chat(2, "binh", "to everyone");
+        assertNull(broadcast.getTo());
+        state.apply(broadcast);
+        assertTrue(state.conversations().isEmpty());
+        assertTrue(state.messages("lobby").isEmpty());
+        assertEquals(0, state.unread("lobby"));
+        assertEquals(0, notified[0]);
     }
     @Test void userListDoesNotCreateDms() {
         ChatState state = new ChatState("an");
@@ -28,16 +52,16 @@ class ChatStateTest {
     @Test void friendCreatesDm() {
         ChatState state = new ChatState("an");
         state.apply(ChatMessage.friend("binh", "Bình", null, "friends"));
-        assertEquals(List.of("lobby", "dm:an:binh"),
+        assertEquals(List.of("dm:an:binh"),
                 state.conversations().stream().map(ChatState.Conversation::id).toList());
-        assertEquals("Bình", state.conversations().get(1).title());
+        assertEquals("Bình", state.conversations().get(0).title());
         assertEquals(List.of("binh"), state.friends().stream().map(ChatState.Person::username).toList());
     }
     @Test void nonFriendRelationsDoNotCreateDms() {
         ChatState state = new ChatState("an");
         state.apply(ChatMessage.friend("binh", "Bình", null, "incoming"));
         state.apply(ChatMessage.friend("chi", "Chi", null, "outgoing"));
-        assertEquals(1, state.conversations().size());
+        assertTrue(state.conversations().isEmpty());
         assertTrue(state.friends().isEmpty());
     }
     @Test void incomingRequestListedThenRemovedOnAccept() {
@@ -48,7 +72,7 @@ class ChatStateTest {
         state.apply(ChatMessage.friend("binh", "Bình", "f1", "friends"));
         assertTrue(state.incomingRequests().isEmpty());
         assertEquals(List.of("binh"), state.friends().stream().map(ChatState.Person::username).toList());
-        assertEquals("dm:an:binh", state.conversations().get(1).id());
+        assertEquals("dm:an:binh", state.conversations().get(0).id());
     }
     @Test void declinedDropsIncomingRequestLocally() {
         ChatState state = new ChatState("an");
@@ -85,15 +109,15 @@ class ChatStateTest {
         assertEquals("Chi Lê", state.displayName("chi"));
         assertEquals("av2", state.person("chi").orElseThrow().avatarFileId());
         assertEquals("none", state.person("chi").orElseThrow().relation());
-        // Only the lobby exists: a stranger's profile must not open a DM or show up as a friend or request.
-        assertEquals(1, state.conversations().size());
+        // A stranger's profile must not open a DM or show up as a friend or request.
+        assertTrue(state.conversations().isEmpty());
         assertTrue(state.friends().isEmpty());
         assertEquals(1, notified[0]);
         // A later update from the same stranger keeps replacing the stored profile.
         state.apply(ChatMessage.profile("chi", "Chi Mới", null));
         assertEquals("Chi Mới", state.displayName("chi"));
         assertNull(state.person("chi").orElseThrow().avatarFileId());
-        assertEquals(1, state.conversations().size());
+        assertTrue(state.conversations().isEmpty());
     }
     @Test void ownProfileIsStoredAndNotAFriend() {
         ChatState state = new ChatState("an");
@@ -101,7 +125,7 @@ class ChatStateTest {
         assertEquals("An Nguyễn", state.displayName("an"));
         assertEquals("me1", state.person("an").orElseThrow().avatarFileId());
         assertTrue(state.friends().isEmpty());
-        assertEquals(1, state.conversations().size());
+        assertTrue(state.conversations().isEmpty());
     }
     @Test void displayNameFallsBackToUsername() {
         ChatState state = new ChatState("an");
@@ -109,7 +133,7 @@ class ChatStateTest {
         assertTrue(state.person("binh").isEmpty());
         state.apply(ChatMessage.friend("binh", null, null, "friends"));
         assertEquals("binh", state.displayName("binh"));
-        assertEquals("binh", state.conversations().get(1).title());
+        assertEquals("binh", state.conversations().get(0).title());
     }
     @Test void searchResultsReplacedPerQuery() {
         ChatState state = new ChatState("an");
@@ -168,7 +192,7 @@ class ChatStateTest {
         int[] notified = {0};
         state.addListener(() -> notified[0]++);
         state.apply(ChatMessage.chatIn(ConversationIds.avatar("an"), 1, "an", "avatar.png", 1));
-        assertEquals(1, state.conversations().size());
+        assertTrue(state.conversations().isEmpty());
         assertTrue(state.messages(ConversationIds.avatar("an")).isEmpty());
         assertEquals(0, state.unread(ConversationIds.avatar("an")));
         assertEquals(0, notified[0]);
@@ -190,13 +214,13 @@ class ChatStateTest {
     }
     @Test void historyDeduplicated() {
         ChatState state = new ChatState("an");
-        ChatMessage live = ChatMessage.chatIn("lobby", 2, "binh", "hello", 1);
+        ChatMessage live = ChatMessage.chatIn("dm:an:binh", 2, "binh", "hello", 1);
         state.apply(live);
         ChatMessage history = live.copy();
         history.setHistory(true);
         state.apply(history);
-        assertEquals(1, state.messages("lobby").size());
-        assertEquals(0, state.unread("lobby"));
+        assertEquals(1, state.messages("dm:an:binh").size());
+        assertEquals(1, state.unread("dm:an:binh"), "only the live copy counts as unread");
     }
     @Test void historyDoesNotIncreaseUnread() {
         ChatState state = new ChatState("an");
@@ -207,20 +231,155 @@ class ChatStateTest {
     }
     @Test void mineFlagByFrom() {
         ChatState state = new ChatState("an");
-        state.apply(ChatMessage.chatIn("lobby", 1, "an", "hi", 1));
-        assertTrue(state.messages("lobby").get(0).mine());
+        state.apply(ChatMessage.chatIn("dm:an:binh", 1, "an", "hi", 1));
+        assertTrue(state.messages("dm:an:binh").get(0).mine());
     }
     @Test void messagesSortedByTimestamp() {
         ChatState state = new ChatState("an");
-        state.apply(ChatMessage.chatIn("lobby", 1, "an", "later", 20));
-        state.apply(ChatMessage.chatIn("lobby", 2, "binh", "earlier", 10));
-        assertEquals(List.of("earlier", "later"), state.messages("lobby").stream()
+        state.apply(ChatMessage.chatIn("dm:an:binh", 1, "an", "later", 20));
+        state.apply(ChatMessage.chatIn("dm:an:binh", 2, "binh", "earlier", 10));
+        assertEquals(List.of("earlier", "later"), state.messages("dm:an:binh").stream()
                 .map(e -> e.message().getContent()).toList());
     }
     @Test void groupInfoAddsGroup() {
         ChatState state = new ChatState("an");
         state.apply(ChatMessage.groupInfo("group:00000000-0000-0000-0000-000000000001", "Nhóm A", List.of("an", "binh"), "an"));
-        assertEquals("Nhóm A", state.conversations().get(1).title());
-        assertTrue(state.conversations().get(1).group());
+        assertEquals("Nhóm A", state.conversations().get(0).title());
+        assertTrue(state.conversations().get(0).group());
+        assertEquals(Optional.of("an"), state.groupOwner("group:00000000-0000-0000-0000-000000000001"));
+    }
+    @Test void ownerChangeUpdatesState() {
+        ChatState state = new ChatState("binh");
+        String id = "group:00000000-0000-0000-0000-000000000001";
+        state.apply(ChatMessage.groupInfo(id, "Nhóm A", List.of("an", "binh"), "an"));
+        assertEquals(Optional.of("an"), state.groupOwner(id));
+        int[] notified = {0};
+        state.addListener(() -> notified[0]++);
+        state.apply(ChatMessage.groupInfo(id, "Nhóm A", List.of("binh", "chi"), "binh"));
+        assertEquals(Optional.of("binh"), state.groupOwner(id));
+        assertEquals(List.of("binh", "chi"), state.conversations().get(0).members());
+        assertEquals(1, notified[0]);
+        assertTrue(state.groupOwner("group:unknown").isEmpty());
+    }
+    @Test void groupInfoWithoutOwnerFallsBackToFirstMember() {
+        ChatState state = new ChatState("binh");
+        String id = "group:00000000-0000-0000-0000-000000000001";
+        state.apply(ChatMessage.groupInfo(id, "Nhóm A", List.of("an", "binh"), null));
+        assertEquals(Optional.of("an"), state.groupOwner(id));
+    }
+    @Test void groupInfoWithoutMeRemovesGroup() {
+        ChatState state = new ChatState("binh");
+        String id = "group:00000000-0000-0000-0000-000000000001";
+        state.apply(ChatMessage.groupInfo(id, "Nhóm A", List.of("an", "binh"), "an"));
+        state.apply(ChatMessage.chatIn(id, 1, "an", "hello", 5));
+        state.apply(ChatMessage.groupNotice(id, "an đã thêm chi vào nhóm"));
+        assertEquals(2, state.unread(id));
+        state.open(id);
+        assertEquals(id, state.opened());
+        state.apply(ChatMessage.chatIn(id, 1, "an", "again", 6));
+        int[] notified = {0};
+        state.addListener(() -> notified[0]++);
+        state.apply(ChatMessage.groupInfo(id, "Nhóm A", List.of("an", "chi"), "an"));
+        assertTrue(state.conversations().isEmpty());
+        assertTrue(state.messages(id).isEmpty());
+        assertEquals(0, state.unread(id));
+        assertTrue(state.groupOwner(id).isEmpty());
+        assertNull(state.opened());
+        assertEquals(1, notified[0]);
+        // Replayed history for the dropped group must not count as already seen.
+        ChatMessage replay = ChatMessage.chatIn(id, 1, "an", "hello", 5);
+        replay.setHistory(true);
+        state.apply(ChatMessage.groupInfo(id, "Nhóm A", List.of("an", "binh"), "an"));
+        state.apply(replay);
+        assertEquals(1, state.messages(id).size());
+    }
+    @Test void groupInfoWithEmptyMembersRemovesGroup() {
+        ChatState state = new ChatState("binh");
+        String id = "group:00000000-0000-0000-0000-000000000001";
+        state.apply(ChatMessage.groupInfo(id, "Nhóm A", List.of("an", "binh"), "an"));
+        state.apply(ChatMessage.groupInfo(id, "Nhóm A", List.of(), null));
+        assertTrue(state.conversations().isEmpty());
+    }
+    @Test void removingAnotherGroupKeepsOpenedConversation() {
+        ChatState state = new ChatState("binh");
+        String a = "group:00000000-0000-0000-0000-000000000001";
+        String b = "group:00000000-0000-0000-0000-000000000002";
+        state.apply(ChatMessage.groupInfo(a, "A", List.of("an", "binh"), "an"));
+        state.apply(ChatMessage.groupInfo(b, "B", List.of("an", "binh"), "an"));
+        state.open(a);
+        state.apply(ChatMessage.groupInfo(b, "B", List.of("an"), "an"));
+        assertEquals(a, state.opened());
+        assertEquals(1, state.conversations().size());
+    }
+    @Test void groupNoticeStoredAsEntry() {
+        ChatState state = new ChatState("binh");
+        String id = "group:00000000-0000-0000-0000-000000000001";
+        state.apply(ChatMessage.groupInfo(id, "Nhóm A", List.of("an", "binh"), "an"));
+        ChatMessage live = ChatMessage.groupNotice(id, "an đã thêm chi vào nhóm");
+        live.setTimestamp(10L);
+        state.apply(live);
+        List<ChatState.Entry> entries = state.messages(id);
+        assertEquals(1, entries.size());
+        assertFalse(entries.get(0).mine());
+        assertEquals("an đã thêm chi vào nhóm", entries.get(0).message().getContent());
+        assertEquals(1, state.unread(id));
+        // The same notice replayed as history is a duplicate.
+        ChatMessage replay = live.copy();
+        replay.setHistory(true);
+        state.apply(replay);
+        assertEquals(1, state.messages(id).size());
+        assertEquals(1, state.unread(id));
+        // A history-only notice adds no unread, and notices sort among messages by timestamp.
+        ChatMessage old = ChatMessage.groupNotice(id, "an trở thành trưởng nhóm");
+        old.setTimestamp(5L);
+        old.setHistory(true);
+        state.apply(old);
+        assertEquals(List.of("an trở thành trưởng nhóm", "an đã thêm chi vào nhóm"),
+                state.messages(id).stream().map(e -> e.message().getContent()).toList());
+        assertEquals(1, state.unread(id));
+        // No unread while the group is open.
+        state.open(id);
+        ChatMessage next = ChatMessage.groupNotice(id, "chi đã rời nhóm");
+        next.setTimestamp(20L);
+        state.apply(next);
+        assertEquals(0, state.unread(id));
+        assertEquals(3, state.messages(id).size());
+    }
+    @Test void groupNoticeForUnknownGroupIgnored() {
+        ChatState state = new ChatState("binh");
+        int[] notified = {0};
+        state.addListener(() -> notified[0]++);
+        ChatMessage notice = ChatMessage.groupNotice("group:00000000-0000-0000-0000-000000000009", "x");
+        notice.setTimestamp(1L);
+        state.apply(notice);
+        assertTrue(state.messages("group:00000000-0000-0000-0000-000000000009").isEmpty());
+        assertEquals(0, notified[0]);
+    }
+    @Test void sharedFilesReplacedPerRequest() {
+        ChatState state = new ChatState("an");
+        String id = "group:00000000-0000-0000-0000-000000000001";
+        assertTrue(state.sharedFiles(id).isEmpty());
+        int[] notified = {0};
+        state.addListener(() -> notified[0]++);
+        state.apply(ChatMessage.fileInfo(id, "f2", "b.png", "image/png", 20, "image", "binh", 200));
+        state.apply(ChatMessage.fileInfo(id, "f1", "a.pdf", "application/pdf", 10, "file", "an", 100));
+        assertTrue(state.sharedFiles(id).isEmpty(), "published only at file_list_end");
+        assertEquals(0, notified[0]);
+        state.apply(ChatMessage.fileListEnd(id));
+        assertEquals(List.of(new ChatState.SharedFile("f2", "b.png", "image/png", 20, "image", "binh", 200),
+                new ChatState.SharedFile("f1", "a.pdf", "application/pdf", 10, "file", "an", 100)),
+                state.sharedFiles(id));
+        assertEquals(1, notified[0]);
+        // The next cycle replaces the previous list instead of appending to it.
+        state.apply(ChatMessage.fileInfo(id, "f3", "c.mp4", "video/mp4", 30, "video", "an", 300));
+        state.apply(ChatMessage.fileListEnd(id));
+        assertEquals(List.of("f3"), state.sharedFiles(id).stream().map(ChatState.SharedFile::fileId).toList());
+        // An empty cycle yields an empty list; other conversations are untouched.
+        state.apply(ChatMessage.fileInfo("dm:an:binh", "d1", "d.txt", "text/plain", 1, "file", "an", 1));
+        state.apply(ChatMessage.fileListEnd(id));
+        assertTrue(state.sharedFiles(id).isEmpty());
+        assertTrue(state.sharedFiles("dm:an:binh").isEmpty());
+        state.apply(ChatMessage.fileListEnd("dm:an:binh"));
+        assertEquals(List.of("d1"), state.sharedFiles("dm:an:binh").stream().map(ChatState.SharedFile::fileId).toList());
     }
 }

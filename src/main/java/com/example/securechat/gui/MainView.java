@@ -170,6 +170,9 @@ public final class MainView extends BorderPane {
         try {
             List<ChatState.Conversation> available = state.conversations();
             conversations.setItems(FXCollections.observableArrayList(available));
+            if (available.isEmpty()) { // No lobby any more; the empty-state view comes with the MainView redesign.
+                renderRequests(); timeline.getChildren().clear(); return;
+            }
             ChatState.Conversation selected = available.stream().filter(conversation -> conversation.id().equals(opened)).findFirst().orElse(available.get(0));
             conversations.getSelectionModel().select(selected);
             String peer = ConversationCell.peer(selected, meKey);

@@ -13,6 +13,9 @@ public final class ChatState {
     /** A known user; {@code relation} is the wire value: none, outgoing, incoming or friends. */
     public record Person(String username, String displayName, String avatarFileId, String relation) {}
     public record Entry(ChatMessage message, boolean mine) {}
+    /** One completed upload listed by the server for a conversation; {@code uploader} is a username. */
+    public record SharedFile(String fileId, String fileName, String mime, long size, String kind,
+                             String uploader, long timestamp) {}
     private record MessageKey(Long timestamp, String from, String content, String fileId) {}
     private final String me;
     private final Map<String, Conversation> conversations = new LinkedHashMap<>();
@@ -20,18 +23,20 @@ public final class ChatState {
     private final Map<String, Set<MessageKey>> seen = new HashMap<>();
     private final Set<String> online = new HashSet<>();
     private final Map<String, Integer> unread = new HashMap<>();
+    private final Map<String, String> owners = new HashMap<>();
+    private final Map<String, List<SharedFile>> sharedFiles = new HashMap<>();
+    /** File lines received since the last file_list_end, per conversation. */
+    private final Map<String, List<SharedFile>> pendingFiles = new HashMap<>();
     private final List<Runnable> listeners = new ArrayList<>();
     private final Map<String, Person> people = new LinkedHashMap<>();
     private final List<Person> pendingSearch = new ArrayList<>();
     private List<Person> searchResults = List.of();
     /** True when the previous search cycle has ended, so the next result starts a new list. */
     private boolean searchCycleEnded = true;
-    private String opened = ConversationIds.LOBBY;
+    private String opened;
 
     public ChatState(String me) {
         this.me = Objects.requireNonNull(me).trim().toLowerCase(Locale.ROOT);
-        conversations.put(ConversationIds.LOBBY,
-                new Conversation(ConversationIds.LOBBY, "Phòng chung", true, List.of()));
     }
 
     public void apply(ChatMessage message) {
@@ -39,9 +44,6 @@ public final class ChatState {
         if (type == null) return;
         switch (type) {
             case USER_LIST -> {
-                List<String> users = message.getMembers() == null ? List.of() : message.getMembers();
-                conversations.put(ConversationIds.LOBBY,
-                        new Conversation(ConversationIds.LOBBY, "Phòng chung", true, users));
                 online.clear();
                 if (message.getOnlineUsers() != null) online.addAll(message.getOnlineUsers());
             }
@@ -52,9 +54,34 @@ public final class ChatState {
             }
             case USER_LEFT -> online.remove(message.getFrom());
             case GROUP_INFO -> {
-                if (!ConversationIds.isGroup(message.getTo()) || message.getMembers() == null) return;
-                conversations.put(message.getTo(), new Conversation(message.getTo(),
-                        message.getGroupName(), true, message.getMembers()));
+                String id = message.getTo();
+                if (!ConversationIds.isGroup(id)) return;
+                List<String> members = message.getMembers();
+                // A group_info that no longer lists me means I was removed or have left.
+                if (members == null || members.isEmpty() || !members.contains(me)) {
+                    dropGroup(id);
+                } else {
+                    conversations.put(id, new Conversation(id, message.getGroupName(), true, members));
+                    owners.put(id, message.getOwner() != null ? message.getOwner() : members.get(0));
+                }
+            }
+            case GROUP_NOTICE -> {
+                String id = message.getTo();
+                if (id == null || !conversations.containsKey(id)) return;
+                if (!store(id, message, false)) return;
+            }
+            case FILE_INFO -> {
+                if (message.getTo() == null) return;
+                pendingFiles.computeIfAbsent(message.getTo(), unused -> new ArrayList<>()).add(new SharedFile(
+                        message.getFileId(), message.getFileName(), message.getMime(),
+                        message.getSize() == null ? 0L : message.getSize(), message.getKind(),
+                        message.getFrom(), timestamp(message)));
+                return; // Published at file_list_end; nothing to redraw yet.
+            }
+            case FILE_LIST_END -> {
+                if (message.getTo() == null) return;
+                List<SharedFile> collected = pendingFiles.remove(message.getTo());
+                sharedFiles.put(message.getTo(), collected == null ? List.of() : List.copyOf(collected));
             }
             case FRIEND -> {
                 String user = personName(message);
@@ -92,24 +119,43 @@ public final class ChatState {
                 resetSearch();
             }
             case MESSAGE -> {
-                String id = message.getTo() == null ? ConversationIds.LOBBY : message.getTo();
+                String id = message.getTo();
+                // The GUI has no lobby: broadcast lines and lobby traffic are not shown.
+                if (id == null || ConversationIds.LOBBY.equals(id)) return;
                 if (ConversationIds.isAvatar(id)) return; // Avatar uploads are not chat content.
                 if (!conversations.containsKey(id) && ConversationIds.isDm(id)) {
                     for (String member : ConversationIds.dmMembers(id)) addDm(member);
                 }
-                MessageKey key = new MessageKey(message.getTimestamp(), message.getFrom(),
-                        message.getContent(), message.getFileId());
-                if (!seen.computeIfAbsent(id, unused -> new HashSet<>()).add(key)) return;
-                boolean mine = me.equals(message.getFrom());
-                messages.computeIfAbsent(id, unused -> new ArrayList<>()).add(new Entry(message.copy(), mine));
-                messages.get(id).sort(Comparator.comparingLong(e -> timestamp(e.message())));
-                if (!mine && !id.equals(opened) && !Boolean.TRUE.equals(message.getHistory())) {
-                    unread.merge(id, 1, Integer::sum);
-                }
+                if (!store(id, message, me.equals(message.getFrom()))) return;
             }
             default -> { return; }
         }
         notifyListeners();
+    }
+
+    /** Adds a line unless it was already seen (returns false); live lines from others count as unread. */
+    private boolean store(String id, ChatMessage message, boolean mine) {
+        MessageKey key = new MessageKey(message.getTimestamp(), message.getFrom(),
+                message.getContent(), message.getFileId());
+        if (!seen.computeIfAbsent(id, unused -> new HashSet<>()).add(key)) return false;
+        messages.computeIfAbsent(id, unused -> new ArrayList<>()).add(new Entry(message.copy(), mine));
+        messages.get(id).sort(Comparator.comparingLong(e -> timestamp(e.message())));
+        if (!mine && !id.equals(opened) && !Boolean.TRUE.equals(message.getHistory())) {
+            unread.merge(id, 1, Integer::sum);
+        }
+        return true;
+    }
+
+    /** Forgets a group I am no longer in, together with everything cached for it. */
+    private void dropGroup(String id) {
+        conversations.remove(id);
+        messages.remove(id);
+        seen.remove(id);
+        unread.remove(id);
+        owners.remove(id);
+        sharedFiles.remove(id);
+        pendingFiles.remove(id);
+        if (id.equals(opened)) opened = null;
     }
 
     /** Forgets the shown and half-received search results, e.g. when a new search is sent. */
@@ -178,15 +224,18 @@ public final class ChatState {
 
     public List<Conversation> conversations() {
         List<Conversation> result = new ArrayList<>(conversations.values());
-        result.sort(Comparator.comparing((Conversation c) -> !ConversationIds.LOBBY.equals(c.id()))
-                .thenComparing(Comparator.comparingLong((Conversation c) ->
-                        last(c.id()).map(e -> timestamp(e.message())).orElse(0L)).reversed())
+        result.sort(Comparator.comparingLong((Conversation c) ->
+                        last(c.id()).map(e -> timestamp(e.message())).orElse(0L)).reversed()
                 .thenComparing(c -> !c.group()).thenComparing(Conversation::title));
         return List.copyOf(result);
     }
+    public Optional<String> groupOwner(String groupId) { return Optional.ofNullable(owners.get(groupId)); }
+    /** Files of a conversation from the last completed file_list_end; empty when none was requested yet. */
+    public List<SharedFile> sharedFiles(String conversationId) { return sharedFiles.getOrDefault(conversationId, List.of()); }
     public List<Entry> messages(String id) { return List.copyOf(messages.getOrDefault(id, List.of())); }
     public boolean isOnline(String username) { return online.contains(username); }
     public int unread(String id) { return unread.getOrDefault(id, 0); }
+    public String opened() { return opened; }
     public void open(String id) { opened = id; unread.remove(id); notifyListeners(); }
     public Optional<Entry> last(String id) {
         List<Entry> entries = messages.get(id);
