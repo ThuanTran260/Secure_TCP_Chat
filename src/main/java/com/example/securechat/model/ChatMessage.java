@@ -28,6 +28,8 @@ public final class ChatMessage {
     private List<String> members;
     private List<String> onlineUsers;
     private String groupName;
+    /** Group owner; only set on group_info. */
+    private String owner;
     private Boolean history;
     private String displayName;
     private String avatarFileId;
@@ -148,11 +150,76 @@ public final class ChatMessage {
         return m;
     }
 
-    public static ChatMessage groupInfo(String groupId, String name, List<String> members) {
+    public static ChatMessage groupInfo(String groupId, String name, List<String> members, String owner) {
         ChatMessage m = new ChatMessage(MessageType.GROUP_INFO);
         m.to = groupId;
         m.groupName = name;
         m.members = members;
+        m.owner = owner;
+        return m;
+    }
+
+    /** Client-to-server request to add the given usernames to a group. */
+    public static ChatMessage groupAdd(String groupId, List<String> usernames) {
+        ChatMessage m = new ChatMessage(MessageType.GROUP_ADD);
+        m.to = groupId;
+        m.members = usernames;
+        return m;
+    }
+
+    /** Client-to-server request to remove one member; the username travels as a one-element list. */
+    public static ChatMessage groupRemove(String groupId, String username) {
+        ChatMessage m = new ChatMessage(MessageType.GROUP_REMOVE);
+        m.to = groupId;
+        m.members = List.of(username);
+        return m;
+    }
+
+    public static ChatMessage groupLeave(String groupId) {
+        ChatMessage m = new ChatMessage(MessageType.GROUP_LEAVE);
+        m.to = groupId;
+        return m;
+    }
+
+    public static ChatMessage groupRename(String groupId, String name) {
+        ChatMessage m = new ChatMessage(MessageType.GROUP_RENAME);
+        m.to = groupId;
+        m.groupName = name;
+        return m;
+    }
+
+    /** Group event line; the server sets {@code timestamp} when it publishes the notice. */
+    public static ChatMessage groupNotice(String groupId, String content) {
+        ChatMessage m = new ChatMessage(MessageType.GROUP_NOTICE);
+        m.to = groupId;
+        m.content = content;
+        return m;
+    }
+
+    public static ChatMessage fileListRequest(String conversationId) {
+        ChatMessage m = new ChatMessage(MessageType.FILE_LIST_REQUEST);
+        m.to = conversationId;
+        return m;
+    }
+
+    /** One line of a shared-file list; {@code uploader} travels in {@code from}. */
+    public static ChatMessage fileInfo(String conversationId, String fileId, String fileName, String mime,
+                                       long size, String kind, String uploader, long timestamp) {
+        ChatMessage m = new ChatMessage(MessageType.FILE_INFO);
+        m.to = conversationId;
+        m.fileId = fileId;
+        m.fileName = fileName;
+        m.mime = mime;
+        m.size = size;
+        m.kind = kind;
+        m.from = uploader;
+        m.timestamp = timestamp;
+        return m;
+    }
+
+    public static ChatMessage fileListEnd(String conversationId) {
+        ChatMessage m = new ChatMessage(MessageType.FILE_LIST_END);
+        m.to = conversationId;
         return m;
     }
 
@@ -294,6 +361,7 @@ public final class ChatMessage {
         m.members = members;
         m.onlineUsers = onlineUsers;
         m.groupName = groupName;
+        m.owner = owner;
         m.history = history;
         m.displayName = displayName;
         m.avatarFileId = avatarFileId;
@@ -367,6 +435,9 @@ public final class ChatMessage {
 
     public String getGroupName() { return groupName; }
     public void setGroupName(String groupName) { this.groupName = groupName; }
+
+    public String getOwner() { return owner; }
+    public void setOwner(String owner) { this.owner = owner; }
 
     public Boolean getHistory() { return history; }
     public void setHistory(Boolean history) { this.history = history; }

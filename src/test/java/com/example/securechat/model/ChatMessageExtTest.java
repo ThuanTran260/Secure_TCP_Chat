@@ -2,6 +2,7 @@ package com.example.securechat.model;
 
 import com.example.securechat.common.Protocol;
 import org.junit.jupiter.api.Test;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
@@ -28,7 +29,7 @@ class ChatMessageExtTest {
         assertTrue(ChatMessage.presence("an", true).getOnline());
         assertEquals(List.of("an"), ChatMessage.userList(List.of("an"), List.of("an")).getOnlineUsers());
         assertEquals("Nhóm A", ChatMessage.groupCreate("Nhóm A", List.of("an")).getGroupName());
-        assertEquals("group:id", ChatMessage.groupInfo("group:id", "Nhóm A", List.of("an")).getTo());
+        assertEquals("group:id", ChatMessage.groupInfo("group:id", "Nhóm A", List.of("an"), "an").getTo());
         assertEquals("lobby", ChatMessage.historyRequest("lobby").getTo());
         assertEquals("history_end", ChatMessage.historyEnd("lobby").getType());
         ChatMessage file = ChatMessage.fileStart("id", "lobby", "ảnh.png", "image/png", 12, "image");
@@ -124,5 +125,73 @@ class ChatMessageExtTest {
         assertEquals("friends", copy.getRelation());
         assertEquals("bi", copy.getQuery());
         assertEquals(Boolean.TRUE, copy.getAccept());
+    }
+
+    @Test void groupManagementMessagesRoundTrip() throws Exception {
+        ChatMessage add = JsonCodec.decode(JsonCodec.encode(ChatMessage.groupAdd("group:g1", List.of("binh", "chi"))));
+        assertEquals("group_add", add.getType());
+        assertEquals(MessageType.GROUP_ADD, add.messageType().orElseThrow());
+        assertEquals("group:g1", add.getTo());
+        assertEquals(List.of("binh", "chi"), add.getMembers());
+
+        ChatMessage remove = JsonCodec.decode(JsonCodec.encode(ChatMessage.groupRemove("group:g1", "binh")));
+        assertEquals("group_remove", remove.getType());
+        assertEquals("group:g1", remove.getTo());
+        assertEquals(List.of("binh"), remove.getMembers());
+
+        ChatMessage leave = JsonCodec.decode(JsonCodec.encode(ChatMessage.groupLeave("group:g1")));
+        assertEquals("group_leave", leave.getType());
+        assertEquals("group:g1", leave.getTo());
+
+        ChatMessage rename = JsonCodec.decode(JsonCodec.encode(ChatMessage.groupRename("group:g1", "Nhóm B")));
+        assertEquals("group_rename", rename.getType());
+        assertEquals("group:g1", rename.getTo());
+        assertEquals("Nhóm B", rename.getGroupName());
+
+        ChatMessage notice = JsonCodec.decode(JsonCodec.encode(ChatMessage.groupNotice("group:g1", "an đã rời nhóm")));
+        assertEquals("group_notice", notice.getType());
+        assertEquals("group:g1", notice.getTo());
+        assertEquals("an đã rời nhóm", notice.getContent());
+        assertNull(notice.getTimestamp());
+    }
+
+    @Test void fileListMessagesRoundTrip() throws Exception {
+        ChatMessage req = JsonCodec.decode(JsonCodec.encode(ChatMessage.fileListRequest("group:g1")));
+        assertEquals("file_list_request", req.getType());
+        assertEquals(MessageType.FILE_LIST_REQUEST, req.messageType().orElseThrow());
+        assertEquals("group:g1", req.getTo());
+
+        ChatMessage info = JsonCodec.decode(JsonCodec.encode(
+                ChatMessage.fileInfo("group:g1", "file-1", "ảnh.png", "image/png", 12L, "image", "an", 1700000000000L)));
+        assertEquals("file_info", info.getType());
+        assertEquals(MessageType.FILE_INFO, info.messageType().orElseThrow());
+        assertEquals("group:g1", info.getTo());
+        assertEquals("file-1", info.getFileId());
+        assertEquals("ảnh.png", info.getFileName());
+        assertEquals("image/png", info.getMime());
+        assertEquals(12L, info.getSize());
+        assertEquals("image", info.getKind());
+        assertEquals("an", info.getFrom());
+        assertEquals(1700000000000L, info.getTimestamp());
+
+        ChatMessage end = JsonCodec.decode(JsonCodec.encode(ChatMessage.fileListEnd("group:g1")));
+        assertEquals("file_list_end", end.getType());
+        assertEquals(MessageType.FILE_LIST_END, end.messageType().orElseThrow());
+        assertEquals("group:g1", end.getTo());
+    }
+
+    @Test void groupInfoCarriesOwnerAndFitsLineLimit() throws Exception {
+        List<String> members = new ArrayList<>();
+        for (int i = 0; i < 20; i++) {
+            members.add(String.format("u%019d", i)); // 20-character usernames
+        }
+        ChatMessage info = ChatMessage.groupInfo("group:g1", "N".repeat(50), members, members.get(0));
+        String line = JsonCodec.encode(info);
+        assertTrue(Protocol.fitsLine(line));
+
+        ChatMessage back = JsonCodec.decode(line);
+        assertEquals(members.get(0), back.getOwner());
+        assertEquals(members, back.getMembers());
+        assertEquals(members.get(0), info.copy().getOwner());
     }
 }

@@ -31,7 +31,15 @@ public enum MessageType {
     FRIEND("friend"),
     FRIEND_LIST_END("friend_list_end"),
     PROFILE_UPDATE("profile_update"),
-    PROFILE("profile");
+    PROFILE("profile"),
+    GROUP_ADD("group_add"),
+    GROUP_REMOVE("group_remove"),
+    GROUP_LEAVE("group_leave"),
+    GROUP_RENAME("group_rename"),
+    GROUP_NOTICE("group_notice"),
+    FILE_LIST_REQUEST("file_list_request"),
+    FILE_INFO("file_info"),
+    FILE_LIST_END("file_list_end");
 
     private final String value;
 

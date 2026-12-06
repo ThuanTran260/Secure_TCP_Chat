@@ -279,7 +279,7 @@ final class ClientHandler implements Runnable {
         if (!sendSocialState(session, username)) return ChatServer.REASON_SEND_QUEUE_FULL;
         if (!sendChecked(session, roster())) return ChatServer.REASON_SEND_QUEUE_FULL;
         for (GroupStore.Group group : server.groups().groupsOf(username)) {
-            if (!sendChecked(session, ChatMessage.groupInfo(group.id(), group.name(), group.members()))) {
+            if (!sendChecked(session, ChatMessage.groupInfo(group.id(), group.name(), group.members(), group.owner()))) {
                 return ChatServer.REASON_SEND_QUEUE_FULL;
             }
         }
@@ -405,7 +405,7 @@ final class ClientHandler implements Runnable {
         List<String> membership = new ArrayList<>();
         membership.add(session.username());
         membership.addAll(invited);
-        if (!Protocol.fitsLine(JsonCodec.encode(ChatMessage.groupInfo(ConversationIds.newGroupId(), name.trim(), membership)))) {
+        if (!Protocol.fitsLine(JsonCodec.encode(ChatMessage.groupInfo(ConversationIds.newGroupId(), name.trim(), membership, session.username())))) {
             return reply(session, "INVALID_GROUP");
         }
         GroupStore.Group group;
@@ -415,7 +415,7 @@ final class ClientHandler implements Runnable {
             // No invited member other than the creator.
             return reply(session, "INVALID_GROUP");
         }
-        server.deliver(group.id(), JsonCodec.encode(ChatMessage.groupInfo(group.id(), group.name(), group.members())));
+        server.deliver(group.id(), JsonCodec.encode(ChatMessage.groupInfo(group.id(), group.name(), group.members(), group.owner())));
         return null;
     }
 

@@ -219,7 +219,7 @@ class ChatStateTest {
     }
     @Test void groupInfoAddsGroup() {
         ChatState state = new ChatState("an");
-        state.apply(ChatMessage.groupInfo("group:00000000-0000-0000-0000-000000000001", "Nhóm A", List.of("an", "binh")));
+        state.apply(ChatMessage.groupInfo("group:00000000-0000-0000-0000-000000000001", "Nhóm A", List.of("an", "binh"), "an"));
         assertEquals("Nhóm A", state.conversations().get(1).title());
         assertTrue(state.conversations().get(1).group());
     }
