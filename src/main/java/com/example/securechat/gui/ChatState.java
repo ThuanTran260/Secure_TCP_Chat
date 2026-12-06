@@ -10,6 +10,8 @@ public final class ChatState {
     public record Conversation(String id, String title, boolean group, List<String> members) {
         public Conversation { members = List.copyOf(members); }
     }
+    /** A known user; {@code relation} is the wire value: none, outgoing, incoming or friends. */
+    public record Person(String username, String displayName, String avatarFileId, String relation) {}
     public record Entry(ChatMessage message, boolean mine) {}
     private record MessageKey(Long timestamp, String from, String content, String fileId) {}
     private final String me;
@@ -19,6 +21,11 @@ public final class ChatState {
     private final Set<String> online = new HashSet<>();
     private final Map<String, Integer> unread = new HashMap<>();
     private final List<Runnable> listeners = new ArrayList<>();
+    private final Map<String, Person> people = new LinkedHashMap<>();
+    private final List<Person> pendingSearch = new ArrayList<>();
+    private List<Person> searchResults = List.of();
+    /** True when the previous search cycle has ended, so the next result starts a new list. */
+    private boolean searchCycleEnded = true;
     private String opened = ConversationIds.LOBBY;
 
     public ChatState(String me) {
@@ -35,13 +42,11 @@ public final class ChatState {
                 List<String> users = message.getMembers() == null ? List.of() : message.getMembers();
                 conversations.put(ConversationIds.LOBBY,
                         new Conversation(ConversationIds.LOBBY, "Phòng chung", true, users));
-                for (String user : users) addDm(user);
                 online.clear();
                 if (message.getOnlineUsers() != null) online.addAll(message.getOnlineUsers());
             }
             case PRESENCE -> {
                 if (message.getFrom() == null) return;
-                addDm(message.getFrom());
                 if (Boolean.TRUE.equals(message.getOnline())) online.add(message.getFrom());
                 else online.remove(message.getFrom());
             }
@@ -51,8 +56,38 @@ public final class ChatState {
                 conversations.put(message.getTo(), new Conversation(message.getTo(),
                         message.getGroupName(), true, message.getMembers()));
             }
+            case FRIEND -> {
+                String user = personName(message);
+                if (user == null) return;
+                String relation = message.getRelation() == null ? "none" : message.getRelation();
+                people.put(user, new Person(user, message.getDisplayName(), message.getAvatarFileId(), relation));
+                if ("friends".equals(relation)) addDm(user);
+                refreshDmTitle(user);
+            }
+            case PROFILE -> {
+                String user = personName(message);
+                if (user == null) return;
+                Person known = people.get(user);
+                people.put(user, new Person(user, message.getDisplayName(), message.getAvatarFileId(),
+                        known == null ? "none" : known.relation()));
+                refreshDmTitle(user);
+            }
+            case SEARCH_RESULT -> {
+                String user = personName(message);
+                if (user == null) return;
+                if (searchCycleEnded) { pendingSearch.clear(); searchCycleEnded = false; }
+                pendingSearch.add(new Person(user, message.getDisplayName(), message.getAvatarFileId(),
+                        message.getRelation() == null ? "none" : message.getRelation()));
+                return; // Published at search_end; nothing to redraw yet.
+            }
+            case SEARCH_END -> {
+                searchResults = searchCycleEnded ? List.of() : List.copyOf(pendingSearch);
+                pendingSearch.clear();
+                searchCycleEnded = true;
+            }
             case MESSAGE -> {
                 String id = message.getTo() == null ? ConversationIds.LOBBY : message.getTo();
+                if (ConversationIds.isAvatar(id)) return; // Avatar uploads are not chat content.
                 if (!conversations.containsKey(id) && ConversationIds.isDm(id)) {
                     for (String member : ConversationIds.dmMembers(id)) addDm(member);
                 }
@@ -75,10 +110,52 @@ public final class ChatState {
         if (user == null || me.equals(user)) return;
         try {
             String id = ConversationIds.dm(me, user);
-            conversations.putIfAbsent(id, new Conversation(id, user, false, ConversationIds.dmMembers(id)));
+            conversations.putIfAbsent(id, new Conversation(id, displayName(user), false, ConversationIds.dmMembers(id)));
         } catch (IllegalArgumentException ignored) {
             // Malformed remote state must not break the receiving callback.
         }
+    }
+
+    /** Username a friend/profile/search line is about; null when absent. */
+    private static String personName(ChatMessage message) {
+        String user = message.getUsername() != null ? message.getUsername() : message.getFrom();
+        return user == null || user.isBlank() ? null : user.trim().toLowerCase(Locale.ROOT);
+    }
+
+    /** Re-titles an existing DM after the other user's display name may have changed. */
+    private void refreshDmTitle(String user) {
+        if (me.equals(user)) return;
+        try {
+            String id = ConversationIds.dm(me, user);
+            Conversation existing = conversations.get(id);
+            if (existing != null) {
+                conversations.put(id, new Conversation(id, displayName(user), false, existing.members()));
+            }
+        } catch (IllegalArgumentException ignored) {
+            // Malformed remote state must not break the receiving callback.
+        }
+    }
+
+    /** Drops an incoming request locally; the server tells only the requester about a decline. */
+    public void declined(String requester) {
+        if (requester == null) return;
+        Person known = people.get(requester.trim().toLowerCase(Locale.ROOT));
+        if (known == null || !"incoming".equals(known.relation())) return;
+        people.put(known.username(), new Person(known.username(), known.displayName(), known.avatarFileId(), "none"));
+        notifyListeners();
+    }
+
+    public Optional<Person> person(String username) {
+        return username == null ? Optional.empty() : Optional.ofNullable(people.get(username.trim().toLowerCase(Locale.ROOT)));
+    }
+    public String displayName(String username) {
+        return person(username).map(Person::displayName).filter(n -> n != null && !n.isBlank()).orElse(username);
+    }
+    public List<Person> friends() { return withRelation("friends"); }
+    public List<Person> incomingRequests() { return withRelation("incoming"); }
+    public List<Person> searchResults() { return searchResults; }
+    private List<Person> withRelation(String relation) {
+        return people.values().stream().filter(p -> relation.equals(p.relation())).toList();
     }
 
     public List<Conversation> conversations() {

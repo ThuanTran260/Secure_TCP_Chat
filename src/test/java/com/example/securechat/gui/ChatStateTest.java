@@ -1,16 +1,135 @@
 package com.example.securechat.gui;
 
 import com.example.securechat.model.ChatMessage;
+import com.example.securechat.model.ConversationIds;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ChatStateTest {
-    @Test void userListBuildsLobbyGroupsAndDms() {
+    @Test void userListBuildsLobbyAndOnlineSet() {
+        ChatState state = new ChatState("an");
+        state.apply(ChatMessage.userList(List.of("an", "binh", "chi"), List.of("an", "binh")));
+        assertEquals(List.of("lobby"), state.conversations().stream().map(ChatState.Conversation::id).toList());
+        assertEquals(List.of("an", "binh", "chi"), state.conversations().get(0).members());
+        assertTrue(state.isOnline("binh"));
+        assertFalse(state.isOnline("chi"));
+    }
+    @Test void userListDoesNotCreateDms() {
         ChatState state = new ChatState("an");
         state.apply(ChatMessage.userList(List.of("an", "binh", "chi"), List.of("an")));
-        assertEquals(List.of("lobby", "dm:an:binh", "dm:an:chi"),
+        assertTrue(state.conversations().stream().noneMatch(c -> ConversationIds.isDm(c.id())));
+    }
+    @Test void presenceDoesNotCreateDms() {
+        ChatState state = new ChatState("an");
+        state.apply(ChatMessage.presence("binh", true));
+        assertTrue(state.conversations().stream().noneMatch(c -> ConversationIds.isDm(c.id())));
+    }
+    @Test void friendCreatesDm() {
+        ChatState state = new ChatState("an");
+        state.apply(ChatMessage.friend("binh", "Bình", null, "friends"));
+        assertEquals(List.of("lobby", "dm:an:binh"),
                 state.conversations().stream().map(ChatState.Conversation::id).toList());
+        assertEquals("Bình", state.conversations().get(1).title());
+        assertEquals(List.of("binh"), state.friends().stream().map(ChatState.Person::username).toList());
+    }
+    @Test void nonFriendRelationsDoNotCreateDms() {
+        ChatState state = new ChatState("an");
+        state.apply(ChatMessage.friend("binh", "Bình", null, "incoming"));
+        state.apply(ChatMessage.friend("chi", "Chi", null, "outgoing"));
+        assertEquals(1, state.conversations().size());
+        assertTrue(state.friends().isEmpty());
+    }
+    @Test void incomingRequestListedThenRemovedOnAccept() {
+        ChatState state = new ChatState("an");
+        state.apply(ChatMessage.friend("binh", "Bình", "f1", "incoming"));
+        assertEquals(List.of("binh"), state.incomingRequests().stream().map(ChatState.Person::username).toList());
+        assertTrue(state.friends().isEmpty());
+        state.apply(ChatMessage.friend("binh", "Bình", "f1", "friends"));
+        assertTrue(state.incomingRequests().isEmpty());
+        assertEquals(List.of("binh"), state.friends().stream().map(ChatState.Person::username).toList());
+        assertEquals("dm:an:binh", state.conversations().get(1).id());
+    }
+    @Test void declinedDropsIncomingRequestLocally() {
+        ChatState state = new ChatState("an");
+        state.apply(ChatMessage.friend("binh", "Bình", null, "incoming"));
+        int[] notified = {0};
+        state.addListener(() -> notified[0]++);
+        state.declined("binh");
+        assertTrue(state.incomingRequests().isEmpty());
+        assertEquals("none", state.person("binh").orElseThrow().relation());
+        assertEquals(1, notified[0]);
+    }
+    @Test void relationNoneRemovesRequest() {
+        ChatState state = new ChatState("an");
+        state.apply(ChatMessage.friend("binh", "Bình", null, "outgoing"));
+        state.apply(ChatMessage.friend("binh", "Bình", null, "none"));
+        assertEquals("none", state.person("binh").orElseThrow().relation());
+        assertTrue(state.friends().isEmpty());
+    }
+    @Test void profileUpdatesDisplayName() {
+        ChatState state = new ChatState("an");
+        state.apply(ChatMessage.friend("binh", "Bình", null, "friends"));
+        state.apply(ChatMessage.profile("binh", "Bình Mới", "av1"));
+        assertEquals("Bình Mới", state.displayName("binh"));
+        assertEquals("av1", state.person("binh").orElseThrow().avatarFileId());
+        assertEquals("friends", state.person("binh").orElseThrow().relation());
+        assertEquals("Bình Mới", state.conversations().stream()
+                .filter(c -> c.id().equals("dm:an:binh")).findFirst().orElseThrow().title());
+    }
+    @Test void ownProfileIsStoredAndNotAFriend() {
+        ChatState state = new ChatState("an");
+        state.apply(ChatMessage.profile("an", "An Nguyễn", "me1"));
+        assertEquals("An Nguyễn", state.displayName("an"));
+        assertEquals("me1", state.person("an").orElseThrow().avatarFileId());
+        assertTrue(state.friends().isEmpty());
+        assertEquals(1, state.conversations().size());
+    }
+    @Test void displayNameFallsBackToUsername() {
+        ChatState state = new ChatState("an");
+        assertEquals("binh", state.displayName("binh"));
+        assertTrue(state.person("binh").isEmpty());
+        state.apply(ChatMessage.friend("binh", null, null, "friends"));
+        assertEquals("binh", state.displayName("binh"));
+        assertEquals("binh", state.conversations().get(1).title());
+    }
+    @Test void searchResultsReplacedPerQuery() {
+        ChatState state = new ChatState("an");
+        assertTrue(state.searchResults().isEmpty());
+        state.apply(ChatMessage.searchResult("binh", "Bình", null, "none"));
+        assertTrue(state.searchResults().isEmpty(), "results are published only at search_end");
+        state.apply(ChatMessage.searchEnd("b"));
+        assertEquals(List.of("binh"), state.searchResults().stream().map(ChatState.Person::username).toList());
+        state.apply(ChatMessage.searchResult("chi", "Chi", null, "friends"));
+        state.apply(ChatMessage.searchResult("dung", "Dũng", null, "none"));
+        state.apply(ChatMessage.searchEnd("c"));
+        assertEquals(List.of("chi", "dung"), state.searchResults().stream().map(ChatState.Person::username).toList());
+        state.apply(ChatMessage.searchEnd("zzz"));
+        assertTrue(state.searchResults().isEmpty());
+    }
+    @Test void searchResultsDoNotLeakIntoFriendsOrPeople() {
+        ChatState state = new ChatState("an");
+        state.apply(ChatMessage.searchResult("binh", "Bình", null, "friends"));
+        state.apply(ChatMessage.searchEnd("b"));
+        assertTrue(state.friends().isEmpty());
+        assertTrue(state.person("binh").isEmpty());
+    }
+    @Test void dmMessageTitleUsesDisplayName() {
+        ChatState state = new ChatState("an");
+        state.apply(ChatMessage.profile("binh", "Bình", null));
+        state.apply(ChatMessage.chatIn("dm:an:binh", 2, "binh", "hello", 1));
+        assertEquals("Bình", state.conversations().stream()
+                .filter(c -> c.id().equals("dm:an:binh")).findFirst().orElseThrow().title());
+    }
+    @Test void avatarConversationMessagesAreIgnored() {
+        ChatState state = new ChatState("an");
+        int[] notified = {0};
+        state.addListener(() -> notified[0]++);
+        state.apply(ChatMessage.chatIn(ConversationIds.avatar("an"), 1, "an", "avatar.png", 1));
+        assertEquals(1, state.conversations().size());
+        assertTrue(state.messages(ConversationIds.avatar("an")).isEmpty());
+        assertEquals(0, state.unread(ConversationIds.avatar("an")));
+        assertEquals(0, notified[0]);
     }
     @Test void presenceUpdatesOnline() {
         ChatState state = new ChatState("an");
