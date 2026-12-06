@@ -99,12 +99,16 @@ public final class MediaBubbles {
         preview.setOnHidden(hidden -> previews.remove(preview)); preview.show();
     }
 
-    /** Opens a window with the same player or file card a chat bubble shows for this attachment. */
+    /**
+     * Opens a window with the same player or file card a chat bubble shows for this attachment. The window gets
+     * its own instance, so closing it stops and releases its player, even one that is still loading.
+     */
     void preview(ChatMessage message) {
+        MediaBubbles own = new MediaBubbles(work, owner, errors, target, loader);
         Stage preview = new Stage(); preview.initOwner(owner); preview.setTitle(name(message));
-        StackPane pane = new StackPane(create(message)); pane.setPadding(new Insets(16));
+        StackPane pane = new StackPane(own.create(message)); pane.setPadding(new Insets(16));
         preview.setScene(new Scene(pane, 400, 480)); previews.add(preview);
-        preview.setOnHidden(hidden -> previews.remove(preview)); preview.show();
+        preview.setOnHidden(hidden -> { previews.remove(preview); own.dispose(); }); preview.show();
     }
 
     private void imageFailed(VBox box, ChatMessage message) {
