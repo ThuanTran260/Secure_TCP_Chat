@@ -87,6 +87,41 @@ class ChatServerFileTest extends ServerFeatureTestSupport {
         assertNoMessage(chi, m -> "file_info".equals(m.getType()) || "file_list_end".equals(m.getType()));
     }
 
+    @Test void uploadFinishedAfterRemovalIsRejectedAndNotPublished() throws Exception {
+        RawTlsClient an = loginReady("an"), binh = loginReady("binh"), chi = loginReady("chi");
+        befriend(an, "an", binh, "binh");
+        befriend(an, "an", chi, "chi");
+        an.send(ChatMessage.groupCreate("Nhóm", List.of("binh", "chi")));
+        String groupId = await(an, m -> "group_info".equals(m.getType())).getTo();
+        await(binh, m -> "group_info".equals(m.getType()));
+        await(chi, m -> "group_info".equals(m.getType()));
+        // The upload starts while binh is still a member...
+        byte[] data = bytes(10);
+        String fileId = UUID.randomUUID().toString();
+        binh.send(ChatMessage.fileStart(fileId, groupId, "data.bin", "application/octet-stream", data.length, "file"));
+        // A reply on binh's own connection proves the server has handled file_start (and let binh in).
+        binh.send(ChatMessage.historyRequest(groupId));
+        await(binh, m -> "history_end".equals(m.getType()));
+        // ...the owner removes binh before it finishes...
+        an.send(ChatMessage.groupRemove(groupId, "binh"));
+        await(binh, m -> "group_info".equals(m.getType()) && groupId.equals(m.getTo()) && m.getMembers() != null
+                && !m.getMembers().contains("binh"));
+        await(chi, m -> "group_notice".equals(m.getType()) && m.getContent().contains("đã xóa binh khỏi nhóm"));
+        // ...and the remaining chunks and file_end must not publish anything.
+        sendChunk(binh, fileId, 0, data);
+        binh.send(ChatMessage.fileEnd(fileId));
+        assertNoMessage(chi, m -> "message".equals(m.getType()) && fileId.equals(m.getFileId()));
+        assertNoMessage(an, m -> "message".equals(m.getType()) && fileId.equals(m.getFileId()));
+        assertEquals(fileId, error(binh, "NOT_MEMBER").getFileId());
+        assertNoParts();
+        an.send(ChatMessage.fileListRequest(groupId));
+        ChatMessage listed;
+        while (!"file_list_end".equals((listed = await(an, m -> "file_info".equals(m.getType())
+                || "file_list_end".equals(m.getType()))).getType())) {
+            fail("The rejected upload must not be listed: " + listed.getFileId());
+        }
+    }
+
     @Test void fileListRejectsLobbyAndAvatar() throws Exception {
         RawTlsClient an = loginReady("an");
         an.send(ChatMessage.fileListRequest("lobby"));

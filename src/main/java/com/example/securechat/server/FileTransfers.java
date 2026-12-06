@@ -104,8 +104,18 @@ public final class FileTransfers {
         FileStore.Upload upload = uploads.get(session.id());
         try {
             if (upload == null || !upload.metadata().fileId().equals(message.getFileId())) throw new IllegalStateException();
-            FileStore.FileMeta meta = ConversationIds.isAvatar(upload.metadata().conversationId())
-                    ? upload.complete(FileTransfers::requireSmallPng) : upload.complete();
+            boolean avatarUpload = ConversationIds.isAvatar(upload.metadata().conversationId());
+            if (!avatarUpload) {
+                // The sender may have been removed from the group (or left it) since onStart. Check again before
+                // anything is stored or published. This takes no GroupCommands lock, so lock order is unchanged.
+                String acl = server.sendError(session.username(), upload.metadata().conversationId());
+                if (acl != null) {
+                    abort(session.id());
+                    error(session, acl, message, upload.metadata().conversationId());
+                    return;
+                }
+            }
+            FileStore.FileMeta meta = avatarUpload ? upload.complete(FileTransfers::requireSmallPng) : upload.complete();
             uploads.remove(session.id(), upload);
             if (ConversationIds.isAvatar(meta.conversationId())) {
                 // An avatar is not a chat message: no history, no broadcast. Only the uploader gets the
