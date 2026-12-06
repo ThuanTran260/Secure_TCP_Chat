@@ -235,6 +235,8 @@ public final class ChatState {
     public List<Entry> messages(String id) { return List.copyOf(messages.getOrDefault(id, List.of())); }
     public boolean isOnline(String username) { return online.contains(username); }
     public int unread(String id) { return unread.getOrDefault(id, 0); }
+    /** The signed-in username, lower-cased like every other username here. */
+    public String me() { return me; }
     public String opened() { return opened; }
     public void open(String id) { opened = id; unread.remove(id); notifyListeners(); }
     public Optional<Entry> last(String id) {

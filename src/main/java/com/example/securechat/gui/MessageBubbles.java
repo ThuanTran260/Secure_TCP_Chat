@@ -1,6 +1,7 @@
 package com.example.securechat.gui;
 
 import com.example.securechat.model.ChatMessage;
+import com.example.securechat.model.MessageType;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Label;
@@ -13,6 +14,7 @@ public final class MessageBubbles {
     private MessageBubbles() {}
     public static Node create(ChatState.Entry entry, boolean group, MediaBubbles media, ChatState state, AvatarImages avatars) {
         ChatMessage message = entry.message();
+        if (message.messageType().orElse(null) == MessageType.GROUP_NOTICE) return notice(message.getContent());
         VBox bubble = new VBox(7); bubble.getStyleClass().addAll("message-bubble", entry.mine() ? "message-mine" : "message-other");
         bubble.setMaxWidth(470);
         Label from = null;
@@ -53,6 +55,11 @@ public final class MessageBubbles {
         row.getProperties().put(SENDER_SIGNATURE, signature);
         ((Label) row.getProperties().get(SENDER_LABEL)).setText(state.displayName(user));
         box.getChildren().set(0, avatars.avatar(state, user, 32));
+    }
+    /** A group event such as "an đã rời nhóm": one centred muted line, no avatar or bubble. */
+    static Node notice(String text) {
+        Label label = new Label(text == null ? "" : text); label.getStyleClass().add("group-notice"); label.setWrapText(true); label.setMaxWidth(430);
+        HBox row = new HBox(label); row.setAlignment(Pos.CENTER); row.getStyleClass().add("group-notice-row"); return row;
     }
     public static Node daySeparator(LocalDate day) {
         LocalDate today = LocalDate.now();
