@@ -11,11 +11,12 @@ import java.time.format.DateTimeFormatter;
 
 public final class MessageBubbles {
     private MessageBubbles() {}
-    public static Node create(ChatState.Entry entry, boolean group, MediaBubbles media) {
+    public static Node create(ChatState.Entry entry, boolean group, MediaBubbles media, ChatState state, AvatarImages avatars) {
         ChatMessage message = entry.message();
         VBox bubble = new VBox(7); bubble.getStyleClass().addAll("message-bubble", entry.mine() ? "message-mine" : "message-other");
         bubble.setMaxWidth(470);
-        if (!entry.mine() && group) { Label from = new Label(message.getFrom()); from.getStyleClass().add("sender-name"); bubble.getChildren().add(from); }
+        Label from = null;
+        if (!entry.mine() && group) { from = new Label(state.displayName(message.getFrom())); from.getStyleClass().add("sender-name"); bubble.getChildren().add(from); }
         if (message.getKind() == null || "text".equals(message.getKind())) {
             TextFlow text = EmojiImages.flow(message.getContent(), 20, "message-text", "message-text-run"); text.setMaxWidth(430);
             bubble.getChildren().add(text);
@@ -26,9 +27,32 @@ public final class MessageBubbles {
         }
         HBox row = new HBox(8); row.getStyleClass().add("message-row");
         row.setAlignment(entry.mine() ? Pos.TOP_RIGHT : Pos.TOP_LEFT);
-        if (!entry.mine() && group) row.getChildren().add(Avatars.circle(message.getFrom(), 32));
+        if (!entry.mine() && group) {
+            row.getChildren().add(avatars.avatar(state, message.getFrom(), 32));
+            row.getProperties().put(SENDER, message.getFrom()); row.getProperties().put(SENDER_LABEL, from);
+            row.getProperties().put(SENDER_SIGNATURE, signature(state, avatars, message.getFrom()));
+        }
         row.getChildren().add(bubble);
         return row;
+    }
+
+    private static final String SENDER = "securechat.sender";
+    private static final String SENDER_LABEL = "securechat.senderLabel";
+    private static final String SENDER_SIGNATURE = "securechat.senderSignature";
+
+    private static String signature(ChatState state, AvatarImages avatars, String user) {
+        String fileId = state.person(user).map(ChatState.Person::avatarFileId).orElse(null);
+        return state.displayName(user) + "|" + fileId + "|" + (avatars.image(fileId) != null);
+    }
+
+    /** Re-reads the sender's display name and avatar on a cached bubble; no-op when nothing changed. */
+    public static void refreshSender(Node row, ChatState state, AvatarImages avatars) {
+        if (!(row instanceof HBox box) || !(row.getProperties().get(SENDER) instanceof String user)) return;
+        String signature = signature(state, avatars, user);
+        if (signature.equals(row.getProperties().get(SENDER_SIGNATURE))) return;
+        row.getProperties().put(SENDER_SIGNATURE, signature);
+        ((Label) row.getProperties().get(SENDER_LABEL)).setText(state.displayName(user));
+        box.getChildren().set(0, avatars.avatar(state, user, 32));
     }
     public static Node daySeparator(LocalDate day) {
         LocalDate today = LocalDate.now();

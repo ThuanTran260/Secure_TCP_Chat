@@ -8,13 +8,15 @@ import java.util.*;
 
 public final class CreateGroupDialog extends Dialog<CreateGroupDialog.Result> {
     public record Result(String name, List<String> members) {}
-    public CreateGroupDialog(Window owner, Collection<String> users, String me) {
+    /** Only friends can be invited, matching the server rule for group creation. */
+    public CreateGroupDialog(Window owner, Collection<ChatState.Person> friends) {
         initOwner(owner); setTitle("Tạo nhóm"); setHeaderText("Cùng nhau trò chuyện");
         getDialogPane().getStylesheets().add(ChatApp.class.getResource("zalo.css").toExternalForm());
         TextField name = new TextField(); name.setPromptText("Tên nhóm (1–50 ký tự)");
         VBox choices = new VBox(10); Map<String, CheckBox> members = new TreeMap<>();
-        users.stream().filter(user -> !me.equals(user)).distinct().sorted().forEach(user -> {
-            CheckBox check = new CheckBox(user); members.put(user, check); choices.getChildren().add(check);
+        friends.stream().sorted(Comparator.comparing(ChatState.Person::username)).forEach(friend -> {
+            String shown = friend.displayName() == null || friend.displayName().isBlank() ? friend.username() : friend.displayName();
+            CheckBox check = new CheckBox(shown + "  @" + friend.username()); members.put(friend.username(), check); choices.getChildren().add(check);
         });
         ScrollPane scroll = new ScrollPane(choices); scroll.setFitToWidth(true); scroll.setPrefViewportHeight(230);
         VBox content = new VBox(12, new Label("Tên nhóm"), name, new Label("Chọn thành viên"), scroll);

@@ -39,6 +39,18 @@ public final class MainView extends BorderPane {
     private final Button attach = new Button("＋");
     private final Button mic = new Button("●");
     private final Label recordClock = new Label();
+    private final Label notice = new Label("Hai bạn chưa là bạn bè");
+    private final Label profileName = new Label();
+    private final Label profileHandle = new Label();
+    private final StackPane profileAvatar = new StackPane();
+    private final StackPane headerAvatar = new StackPane();
+    private final VBox requestRows = new VBox(8);
+    private final Label requestTitle = new Label();
+    private final VBox requests = new VBox(requestTitle, requestRows);
+    private final AvatarImages avatars;
+    private final String meKey;
+    private AddFriendDialog addFriend;
+    private boolean strangerDm;
     private final VoiceRecorder recorder = new VoiceRecorder();
     private final Set<String> requestedHistory = new HashSet<>();
     private final Map<ChatMessage, Node> bubbles = new IdentityHashMap<>();
@@ -57,29 +69,37 @@ public final class MainView extends BorderPane {
 
     public MainView(ChatClient client, String me, Executor work) {
         this.client = client; this.me = me; this.work = work; state = new ChatState(me);
+        meKey = me.trim().toLowerCase(Locale.ROOT);
         String cacheName = me.replaceAll("[^\\p{L}\\p{N}_-]", "_");
         cache = new MediaCache(Path.of(System.getProperty("java.io.tmpdir"), "securechat-cache", cacheName.isBlank() ? "user" : cacheName));
+        avatars = new AvatarImages(client, cache, this::refresh);
         getStyleClass().add("main-root");
         VBox sidebar = new VBox(); sidebar.getStyleClass().add("sidebar"); sidebar.setPrefWidth(320); sidebar.setMinWidth(300); sidebar.setMaxWidth(320);
-        Label profileName = new Label(me); profileName.getStyleClass().add("profile-name");
-        Label status = new Label("●  Đang hoạt động"); status.getStyleClass().add("profile-status");
-        VBox profileText = new VBox(4, profileName, status); HBox.setHgrow(profileText, Priority.ALWAYS);
+        profileName.getStyleClass().add("profile-name"); profileName.setMaxWidth(Double.MAX_VALUE);
+        profileHandle.getStyleClass().add("profile-status");
+        VBox profileText = new VBox(4, profileName, profileHandle); HBox.setHgrow(profileText, Priority.ALWAYS); profileText.setMinWidth(0);
+        for (Node clickable : List.of(profileAvatar, profileText)) { clickable.setOnMouseClicked(event -> openProfile()); clickable.setCursor(javafx.scene.Cursor.HAND); }
+        Tooltip.install(profileText, new Tooltip("Hồ sơ của tôi"));
+        Button addFriendButton = new Button("Thêm bạn"); addFriendButton.getStyleClass().add("small-button"); addFriendButton.setOnAction(event -> openAddFriend());
         Button group = new Button("＋"); group.getStyleClass().add("round-button"); group.setTooltip(new Tooltip("Tạo nhóm")); group.setAccessibleText("Tạo nhóm");
-        group.setOnAction(event -> new CreateGroupDialog(getScene().getWindow(), state.conversations().stream()
-                .flatMap(conversation -> conversation.members().stream()).toList(), me).showAndWait()
+        group.setOnAction(event -> new CreateGroupDialog(getScene().getWindow(), state.friends()).showAndWait()
                 .ifPresent(result -> run(() -> client.createGroup(result.name(), result.members()))));
-        HBox profile = new HBox(10, Avatars.circle(me, 44), profileText, group); profile.setAlignment(Pos.CENTER_LEFT); profile.getStyleClass().add("profile");
+        HBox profile = new HBox(10, profileAvatar, profileText, addFriendButton, group); profile.setAlignment(Pos.CENTER_LEFT); profile.getStyleClass().add("profile");
+        requestTitle.getStyleClass().add("sidebar-section");
+        ScrollPane requestScroll = new ScrollPane(requestRows); requestScroll.setFitToWidth(true); requestScroll.setMaxHeight(190);
+        requestScroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER); requestScroll.getStyleClass().add("request-scroll");
+        requests.getChildren().setAll(requestTitle, requestScroll); requests.setManaged(false); requests.setVisible(false);
         Label section = new Label("TIN NHẮN"); section.getStyleClass().add("sidebar-section");
-        conversations.getStyleClass().add("conversation-list"); conversations.setCellFactory(list -> new ConversationCell(state)); VBox.setVgrow(conversations, Priority.ALWAYS);
+        conversations.getStyleClass().add("conversation-list"); conversations.setCellFactory(list -> new ConversationCell(state, avatars, me)); VBox.setVgrow(conversations, Priority.ALWAYS);
         conversations.getSelectionModel().selectedItemProperty().addListener((observable, previous, selected) -> {
             if (!refreshing && selected != null && !selected.id().equals(opened)) open(selected.id());
         });
         Label encrypted = new Label("◈  Kết nối được bảo vệ bằng TLS"); encrypted.getStyleClass().add("sidebar-footer");
-        sidebar.getChildren().addAll(profile, section, conversations, encrypted); setLeft(sidebar);
+        sidebar.getChildren().addAll(profile, requests, section, conversations, encrypted); setLeft(sidebar);
         title.getStyleClass().add("chat-title"); subtitle.getStyleClass().add("muted");
         VBox heading = new VBox(5, title, subtitle); HBox.setHgrow(heading, Priority.ALWAYS);
         Label shield = new Label("TLS"); shield.getStyleClass().add("tls-badge");
-        HBox header = new HBox(14, Avatars.circle("Phòng chung", 42), heading, shield); header.setAlignment(Pos.CENTER_LEFT); header.getStyleClass().add("chat-header");
+        HBox header = new HBox(14, headerAvatar, heading, shield); header.setAlignment(Pos.CENTER_LEFT); header.getStyleClass().add("chat-header");
         banner.getStyleClass().add("connection-banner"); banner.setWrapText(true); banner.setMaxWidth(Double.MAX_VALUE); banner.setManaged(false); banner.setVisible(false);
         VBox top = new VBox(header, banner);
         BorderPane conversationPane = new BorderPane(); conversationPane.setTop(top);
@@ -99,7 +119,8 @@ public final class MainView extends BorderPane {
         mic.setOnAction(event -> toggleRecording()); recordClock.getStyleClass().add("record-clock");
         recordClock.setManaged(false); recordClock.setVisible(false);
         HBox input = new HBox(10, emoji, attach, mic, recordClock, composer, send); input.setAlignment(Pos.CENTER_LEFT); input.getStyleClass().add("composer");
-        conversationPane.setBottom(input); setCenter(conversationPane);
+        notice.getStyleClass().add("chat-notice"); notice.setMaxWidth(Double.MAX_VALUE); notice.setManaged(false); notice.setVisible(false);
+        conversationPane.setBottom(new VBox(notice, input)); setCenter(conversationPane);
         state.addListener(this::refresh);
         recordTimer = new Timeline(new KeyFrame(Duration.seconds(1), event -> {
             long seconds = Math.min(60, Math.max(0, (System.nanoTime() - recordStarted) / 1_000_000_000));
@@ -142,15 +163,27 @@ public final class MainView extends BorderPane {
             conversations.setItems(FXCollections.observableArrayList(available));
             ChatState.Conversation selected = available.stream().filter(conversation -> conversation.id().equals(opened)).findFirst().orElse(available.get(0));
             conversations.getSelectionModel().select(selected);
+            String peer = ConversationCell.peer(selected, meKey);
             title.setText(selected.title());
-            subtitle.setText(selected.group() ? selected.members().size() + " thành viên" : state.isOnline(selected.title()) ? "Đang hoạt động" : "Không hoạt động");
+            subtitle.setText(selected.group() ? selected.members().size() + " thành viên" : state.isOnline(peer) ? "Đang hoạt động" : "Không hoạt động");
+            headerAvatar.getChildren().setAll(peer == null ? Avatars.circle(selected.title(), 42) : avatars.avatar(state, peer, 42));
+            profileName.setText(state.displayName(me));
+            profileHandle.setText("@" + me + " · Đang hoạt động");
+            profileAvatar.getChildren().setAll(avatars.avatar(state, me, 44));
+            renderRequests();
+            strangerDm = peer != null && state.person(peer).map(person -> !"friends".equals(person.relation())).orElse(true);
+            updateComposerAccess();
             List<Node> nodes = new ArrayList<>(); LocalDate previous = null;
             boolean atBottom = scroll.getVvalue() >= .96 || timeline.getChildren().isEmpty();
             for (ChatState.Entry entry : state.messages(opened)) {
                 Long timestamp = entry.message().getTimestamp();
                 LocalDate day = timestamp == null ? LocalDate.now() : Instant.ofEpochMilli(timestamp).atZone(ZoneId.systemDefault()).toLocalDate();
                 if (!day.equals(previous)) { nodes.add(MessageBubbles.daySeparator(day)); previous = day; }
-                if (media != null) nodes.add(bubbles.computeIfAbsent(entry.message(), unused -> MessageBubbles.create(entry, selected.group(), media)));
+                if (media != null) {
+                    Node bubble = bubbles.computeIfAbsent(entry.message(), unused -> MessageBubbles.create(entry, selected.group(), media, state, avatars));
+                    MessageBubbles.refreshSender(bubble, state, avatars);
+                    nodes.add(bubble);
+                }
             }
             if (nodes.isEmpty()) {
                 VBox empty = new VBox(12, new Label("Bắt đầu một cuộc trò chuyện"), new Label("Gửi lời chào, chia sẻ ảnh hoặc một tin nhắn thoại."));
@@ -165,7 +198,7 @@ public final class MainView extends BorderPane {
     }
 
     private void sendText() {
-        String text = composer.getText(); if (text.isBlank() || disconnected) return;
+        String text = composer.getText(); if (text.isBlank() || disconnected || strangerDm) return;
         String conversation = opened; composer.clear();
         commands.execute(() -> {
             try { client.sendTo(conversation, text); }
@@ -176,7 +209,7 @@ public final class MainView extends BorderPane {
     }
 
     private void chooseAttachment(String category) {
-        if (disconnected) return;
+        if (disconnected || strangerDm) return;
         FileChooser chooser = new FileChooser(); chooser.setTitle("Chọn " + category.toLowerCase(Locale.ROOT));
         if (category.equals("Ảnh")) chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("Ảnh", "*.png", "*.jpg", "*.jpeg", "*.gif", "*.bmp"));
         if (category.equals("Video")) chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("Video (MP4, MOV)", "*.mp4", "*.m4v", "*.mov"));
@@ -201,6 +234,7 @@ public final class MainView extends BorderPane {
     private void toggleRecording() {
         if (recordingBusy || disconnected) return;
         if (recordingUi) { stopRecording(); return; }
+        if (strangerDm) return;
         recordConversation = opened;
         recordingBusy = true; mic.setDisable(true);
         work.execute(() -> {
@@ -213,7 +247,7 @@ public final class MainView extends BorderPane {
                     recordClock.setText("0:00"); recordClock.setManaged(true); recordClock.setVisible(true); recordTimer.playFromStart();
                 });
             } catch (Exception failure) {
-                Platform.runLater(() -> { recordingBusy = false; mic.setDisable(disconnected); if (!disposed && !disconnected) showError(new IllegalStateException("Không tìm thấy micro")); });
+                Platform.runLater(() -> { recordingBusy = false; mic.setDisable(disconnected || strangerDm); if (!disposed && !disconnected) showError(new IllegalStateException("Không tìm thấy micro")); });
             }
         });
     }
@@ -227,20 +261,61 @@ public final class MainView extends BorderPane {
             try {
                 Path voice = recorder.stop();
                 Platform.runLater(() -> {
-                    recordingBusy = false; mic.setDisable(disconnected);
+                    recordingBusy = false; mic.setDisable(disconnected || strangerDm);
                     if (disposed) { Thread cleanup = new Thread(() -> { try { Files.deleteIfExists(voice); } catch (Exception ignored) { } }, "voice-cleanup"); cleanup.setDaemon(true); cleanup.start(); return; }
                     upload(conversation, voice, "audio", true);
                 });
-            } catch (Exception failure) { Platform.runLater(() -> { recordingBusy = false; mic.setDisable(disconnected); if (!disposed) showError(failure); }); }
+            } catch (Exception failure) { Platform.runLater(() -> { recordingBusy = false; mic.setDisable(disconnected || strangerDm); if (!disposed) showError(failure); }); }
         });
     }
 
     public void connectionLost() {
         disconnected = true; banner.setText("Mất kết nối tới server"); banner.setManaged(true); banner.setVisible(true);
-        composer.setDisable(true); send.setDisable(true); attach.setDisable(true); mic.setDisable(true);
+        updateComposerAccess(); mic.setDisable(true);
         recordTimer.stop(); recordingUi = false; closeRecorder();
     }
-    private void run(Work action) { commands.execute(() -> { try { action.run(); } catch (Exception failure) { Platform.runLater(() -> { if (!disposed) showError(failure); }); } }); }
+
+    /** Disables sending while disconnected, or in a DM with someone who is not a friend (and says why). */
+    private void updateComposerAccess() {
+        boolean off = disconnected || strangerDm;
+        composer.setDisable(off); send.setDisable(off); attach.setDisable(off);
+        if (!recordingUi && !recordingBusy) mic.setDisable(off);
+        notice.setManaged(strangerDm); notice.setVisible(strangerDm);
+    }
+
+    private void renderRequests() {
+        List<ChatState.Person> incoming = state.incomingRequests();
+        requests.setManaged(!incoming.isEmpty()); requests.setVisible(!incoming.isEmpty());
+        requestTitle.setText("Lời mời kết bạn".toUpperCase(Locale.ROOT) + " (" + incoming.size() + ")");
+        List<Node> rows = new ArrayList<>();
+        for (ChatState.Person person : incoming) {
+            String name = state.displayName(person.username());
+            Label who = new Label(name); who.getStyleClass().add("conversation-title"); who.setMaxWidth(110); who.setTextOverrun(OverrunStyle.ELLIPSIS);
+            Label handle = new Label("@" + person.username()); handle.getStyleClass().add("muted"); handle.setMaxWidth(110); handle.setTextOverrun(OverrunStyle.ELLIPSIS);
+            VBox text = new VBox(2, who, handle); HBox.setHgrow(text, Priority.ALWAYS); text.setMinWidth(0);
+            Button accept = new Button("Đồng ý"); accept.getStyleClass().addAll("small-button", "accept-button");
+            Button decline = new Button("Từ chối"); decline.getStyleClass().addAll("small-button", "decline-button");
+            accept.setOnAction(event -> { accept.setDisable(true); decline.setDisable(true); run(() -> client.respondFriendRequest(person.username(), true)); });
+            decline.setOnAction(event -> {
+                accept.setDisable(true); decline.setDisable(true);
+                // The server does not notify the decliner, so drop the request locally once the send went out.
+                run(() -> { client.respondFriendRequest(person.username(), false); Platform.runLater(() -> { if (!disposed) state.declined(person.username()); }); });
+            });
+            HBox row = new HBox(8, avatars.avatar(person.username(), name, person.avatarFileId(), 36), text, accept, decline);
+            row.setAlignment(Pos.CENTER_LEFT); row.getStyleClass().add("request-row"); rows.add(row);
+        }
+        requestRows.getChildren().setAll(rows);
+    }
+
+    private void openProfile() {
+        new ProfileDialog(getScene().getWindow(), state, avatars, me).showAndWait().ifPresent(result -> run(() -> ProfileDialog.apply(client, result)));
+    }
+
+    private void openAddFriend() {
+        if (addFriend == null) addFriend = new AddFriendDialog(getScene().getWindow(), client, state, avatars, this::run);
+        if (addFriend.isShowing()) addFriend.getDialogPane().getScene().getWindow().requestFocus(); else addFriend.show();
+    }
+    void run(Work action) { commands.execute(() -> { try { action.run(); } catch (Exception failure) { Platform.runLater(() -> { if (!disposed) showError(failure); }); } }); }
     private void showError(Throwable error) {
         while (error.getCause() != null && (error instanceof java.util.concurrent.CompletionException || error instanceof java.util.concurrent.ExecutionException)) error = error.getCause();
         Alert alert = new Alert(Alert.AlertType.ERROR); if (getScene() != null) alert.initOwner(getScene().getWindow());
@@ -256,10 +331,15 @@ public final class MainView extends BorderPane {
             case "FILE_INVALID" -> "Tệp không hợp lệ hoặc quá trình gửi bị gián đoạn";
             case "FILE_NOT_FOUND" -> "Không tìm thấy tệp";
             case "MESSAGE_TOO_LARGE" -> "Tin nhắn quá dài";
+            case "NOT_FRIENDS" -> "Hai bạn chưa là bạn bè";
+            case "USER_NOT_FOUND" -> "Không tìm thấy người dùng";
+            case "INVALID_PROFILE" -> "Tên hiển thị phải có 1–30 ký tự";
+            case "INVALID_QUERY" -> "Từ khóa tìm kiếm không hợp lệ";
+            case "AVATAR_TOO_LARGE" -> "Ảnh đại diện vượt quá 256 KB";
             default -> code;
         };
     }
     private void closeRecorder() { Thread close = new Thread(recorder::close, "recorder-close"); close.setDaemon(true); close.start(); }
     public void dispose() { disposed = true; commands.shutdownNow(); recordTimer.stop(); if (media != null) media.dispose(); closeRecorder(); }
-    @FunctionalInterface private interface Work { void run() throws Exception; }
+    @FunctionalInterface interface Work { void run() throws Exception; }
 }

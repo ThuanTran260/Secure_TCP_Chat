@@ -10,13 +10,22 @@ import java.time.format.DateTimeFormatter;
 
 public final class ConversationCell extends ListCell<ChatState.Conversation> {
     private final ChatState state;
-    public ConversationCell(ChatState state) { this.state = state; }
+    private final AvatarImages avatars;
+    private final String me;
+    public ConversationCell(ChatState state, AvatarImages avatars, String me) {
+        this.state = state; this.avatars = avatars; this.me = me.trim().toLowerCase(java.util.Locale.ROOT);
+    }
+    /** Username of the other member of a direct conversation; null for groups. */
+    static String peer(ChatState.Conversation conversation, String me) {
+        return conversation.group() ? null : conversation.members().stream().filter(member -> !member.equals(me)).findFirst().orElse(null);
+    }
     @Override protected void updateItem(ChatState.Conversation conversation, boolean empty) {
         super.updateItem(conversation, empty); setText(null);
         if (empty || conversation == null) { setGraphic(null); return; }
-        StackPane avatar = Avatars.circle(conversation.title(), 46);
-        if (!conversation.group()) {
-            Circle dot = new Circle(5, Color.web(state.isOnline(conversation.title()) ? "#2DC26B" : "#AEB7C2"));
+        String peer = peer(conversation, me);
+        StackPane avatar = peer == null ? Avatars.circle(conversation.title(), 46) : avatars.avatar(state, peer, 46);
+        if (peer != null) {
+            Circle dot = new Circle(5, Color.web(state.isOnline(peer) ? "#2DC26B" : "#AEB7C2"));
             dot.setStroke(Color.WHITE); dot.setStrokeWidth(2);
             avatar.getChildren().add(dot); StackPane.setAlignment(dot, Pos.BOTTOM_RIGHT);
         }
@@ -24,7 +33,7 @@ public final class ConversationCell extends ListCell<ChatState.Conversation> {
         title.setMaxWidth(175); title.setTextOverrun(OverrunStyle.ELLIPSIS);
         String preview = state.last(conversation.id()).map(entry -> {
             String content = entry.message().getContent();
-            String prefix = entry.mine() ? "Bạn: " : conversation.group() ? entry.message().getFrom() + ": " : "";
+            String prefix = entry.mine() ? "Bạn: " : conversation.group() ? state.displayName(entry.message().getFrom()) + ": " : "";
             return prefix + (content == null ? "Tệp đính kèm" : content.replace('\n', ' '));
         }).orElse(conversation.group() ? "Bắt đầu trò chuyện cùng mọi người" : "Gửi lời chào đầu tiên");
         Label snippet = new Label(preview); snippet.getStyleClass().add("conversation-preview");
