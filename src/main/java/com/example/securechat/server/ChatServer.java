@@ -87,6 +87,19 @@ public final class ChatServer {
         fileTransfers = new FileTransfers(this);
     }
 
+    /**
+     * Makes every pair of the given accounts friends; names that are not registered users are skipped.
+     * Idempotent, and meant to run before {@link #start()} so no client sees a half-seeded state.
+     */
+    public void seedFriends(List<String> usernames) throws IOException {
+        List<String> existing = usernames.stream().distinct().filter(users::exists).toList();
+        for (int i = 0; i < existing.size(); i++) {
+            for (int j = i + 1; j < existing.size(); j++) {
+                friends.makeFriends(existing.get(i), existing.get(j));
+            }
+        }
+    }
+
     /** Binds 0.0.0.0:port, starts accepting on a background thread and returns the actual port. */
     public int start() throws IOException {
         synchronized (lifecycleLock) {

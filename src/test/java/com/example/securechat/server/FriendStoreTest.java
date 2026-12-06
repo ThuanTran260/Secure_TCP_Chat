@@ -69,6 +69,31 @@ class FriendStoreTest {
         assertThrows(IllegalArgumentException.class, () -> store.request("an", "an"));
     }
 
+    @Test void makeFriendsIsIdempotent() throws Exception {
+        FriendStore store = new FriendStore(dir.resolve("friends.json"));
+        assertTrue(store.makeFriends("an", "binh"));
+        assertFalse(store.makeFriends("an", "binh"));
+        assertFalse(store.makeFriends("binh", "an"));
+        assertTrue(store.areFriends("an", "binh"));
+    }
+
+    @Test void makeFriendsClearsPendingRequest() throws Exception {
+        Path file = dir.resolve("friends.json");
+        FriendStore store = new FriendStore(file);
+        store.request("an", "binh");
+        assertTrue(store.makeFriends("an", "binh"));
+        assertEquals(FRIENDS, store.relation("binh", "an"));
+        assertEquals(Map.of("binh", FRIENDS), store.relationsOf("an"));
+        FriendStore reloaded = new FriendStore(file);
+        assertEquals(FRIENDS, reloaded.relation("binh", "an"));
+        assertEquals(Map.of("binh", FRIENDS), reloaded.relationsOf("an"));
+    }
+
+    @Test void makeFriendsRejectsSelf() throws Exception {
+        FriendStore store = new FriendStore(dir.resolve("friends.json"));
+        assertThrows(IllegalArgumentException.class, () -> store.makeFriends("an", "an"));
+    }
+
     @Test void concurrentCrossRequestsEndAsOneFriendship() throws Exception {
         ExecutorService pool = Executors.newFixedThreadPool(2);
         try {

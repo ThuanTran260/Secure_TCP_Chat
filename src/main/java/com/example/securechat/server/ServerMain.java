@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.GeneralSecurityException;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import javax.net.ssl.SSLContext;
 
@@ -80,6 +81,13 @@ public final class ServerMain {
             server.stop();
             shutdown.countDown();
         }, "chat-shutdown"));
+
+        try {
+            server.seedFriends(List.of("an", "binh", "chi"));
+        } catch (IOException e) {
+            fail("Không thể lưu danh sách bạn bè mặc định: " + e.getMessage());
+            return;
+        }
 
         try {
             server.start();

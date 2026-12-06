@@ -55,6 +55,26 @@ class ChatServerFriendTest extends ServerFeatureTestSupport {
         assertEquals("incoming", incoming.getRelation());
     }
 
+    @Test void seedFriendsMakesDefaultAccountsFriends() throws Exception {
+        List<String> seed = List.of("an", "binh", "chi", "ghost");
+        server.seedFriends(seed);
+        server.seedFriends(seed);
+        assertFalse(server.friends().areFriends("an", "ghost"));
+        assertTrue(server.friends().relationsOf("ghost").isEmpty());
+
+        RawTlsClient an = connect();
+        login(an, "an");
+        List<ChatMessage> friends = new ArrayList<>();
+        ChatMessage next;
+        do {
+            next = an.read(WAIT);
+            if ("friend".equals(next.getType())) friends.add(next);
+        } while (!"friend_list_end".equals(next.getType()));
+        assertEquals(2, friends.size());
+        assertEquals(List.of("binh", "chi"), friends.stream().map(ChatMessage::getUsername).sorted().toList());
+        assertTrue(friends.stream().allMatch(f -> "friends".equals(f.getRelation())));
+    }
+
     @Test void searchByExactIdAndByAccentlessName() throws Exception {
         server.profiles().update("binh", "Nguyễn Bình", null);
         RawTlsClient an = loginReady("an");

@@ -84,6 +84,24 @@ public final class FriendStore {
         return true;
     }
 
+    /**
+     * Makes two users friends without a request round trip and drops any pending request between them.
+     * Returns false when they already were friends and nothing changed.
+     */
+    public synchronized boolean makeFriends(String a, String b) throws IOException {
+        if (a.equals(b)) throw new IllegalArgumentException("Cannot add yourself as a friend");
+        Friendship pair = Friendship.of(a, b);
+        boolean pendingBetween = requests.contains(new Request(a, b)) || requests.contains(new Request(b, a));
+        if (friendships.contains(pair) && !pendingBetween) return false;
+        Set<Friendship> previousFriendships = new LinkedHashSet<>(friendships);
+        Set<Request> previousRequests = new LinkedHashSet<>(requests);
+        requests.remove(new Request(a, b));
+        requests.remove(new Request(b, a));
+        friendships.add(pair);
+        persistOrRollback(previousFriendships, previousRequests);
+        return true;
+    }
+
     /** Every user who has a non-NONE relation with {@code me}, mapped to that relation. */
     public synchronized Map<String, Relation> relationsOf(String me) {
         Map<String, Relation> result = new LinkedHashMap<>();
