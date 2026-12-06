@@ -78,6 +78,25 @@ public final class ChatPeers implements AutoCloseable {
         return peer;
     }
 
+    /** Registers a brand-new account and stays connected as that user (the server treats it as logged in). */
+    public Peer register(String username, String password) throws Exception {
+        ChatClient client = new ChatClient(clientContext);
+        Peer peer = new Peer(client);
+        peers.add(peer);
+        client.connect("localhost", port, Protocol.CONNECT_TIMEOUT_MS);
+        char[] chars = password.toCharArray();
+        try {
+            ChatMessage result = client.register(username, chars);
+            if (!Boolean.TRUE.equals(result.getSuccess())) {
+                throw new AssertionError("Register failed: " + result.getContent());
+            }
+        } finally {
+            Arrays.fill(chars, '\0');
+        }
+        client.startReceiving(peer.messages::add, peer.closed::add);
+        return peer;
+    }
+
     @Override public void close() {
         for (Peer peer : peers) peer.client.close();
         server.stop();

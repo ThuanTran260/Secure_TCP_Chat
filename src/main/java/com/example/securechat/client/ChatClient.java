@@ -107,9 +107,7 @@ public final class ChatClient implements AutoCloseable {
         SSLSocket s = requireSocket();
         writeLine(JsonCodec.encode(ChatMessage.login(username, password)));
         ChatMessage result = awaitResult(s, MessageType.LOGIN_RESULT, "Login timed out");
-        if (Boolean.TRUE.equals(result.getSuccess())) {
-            this.username = username;
-        }
+        rememberUser(result, username);
         return result;
     }
 
@@ -121,7 +119,17 @@ public final class ChatClient implements AutoCloseable {
     public ChatMessage register(String username, char[] password) throws IOException {
         SSLSocket s = requireSocket();
         writeLine(JsonCodec.encode(ChatMessage.register(username, password)));
-        return awaitResult(s, MessageType.REGISTER_RESULT, "Register timed out");
+        ChatMessage result = awaitResult(s, MessageType.REGISTER_RESULT, "Register timed out");
+        rememberUser(result, username);
+        return result;
+    }
+
+    /**
+     * A successful login or registration (the server treats a new account as logged in) records the
+     * identity used for avatar uploads; a failed attempt clears any identity left by an earlier one.
+     */
+    private void rememberUser(ChatMessage result, String username) {
+        this.username = Boolean.TRUE.equals(result.getSuccess()) ? username : null;
     }
 
     /**

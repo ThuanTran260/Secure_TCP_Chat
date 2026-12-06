@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.example.securechat.common.Protocol;
 import com.example.securechat.testsupport.ChatPeers;
 import com.example.securechat.testsupport.ControlledTlsServer;
+import com.example.securechat.testsupport.TestPng;
 import com.example.securechat.testsupport.TestTls;
 import java.io.RandomAccessFile;
 import java.nio.file.Files;
@@ -210,8 +211,7 @@ class ChatClientExtTest {
         try (ChatPeers env = ChatPeers.withFriends(dir.resolve("data"), "an", "binh")) {
             var an = env.login("an");
             var binh = env.login("binh");
-            byte[] png = new byte[4_000];
-            new Random(7).nextBytes(png);
+            byte[] png = TestPng.bytes(4_000);
             Path source = Files.write(dir.resolve("avatar.png"), png);
             String fileId = an.client.uploadAvatar(source);
             assertTrue(com.example.securechat.model.ConversationIds.isValidFileId(fileId));
@@ -222,6 +222,18 @@ class ChatClientExtTest {
             Path output = dir.resolve("friend-avatar.png");
             assertEquals(output, binh.client.download(fileId, output).get(10, TimeUnit.SECONDS));
             assertArrayEquals(png, Files.readAllBytes(output));
+        }
+    }
+
+    @Test void registeredUserCanUploadAvatarAndUpdateProfileInTheSameSession() throws Exception {
+        try (ChatPeers env = new ChatPeers(dir.resolve("data"))) {
+            var dung = env.register("dung", "Dung@123");
+            Path source = Files.write(dir.resolve("dung.png"), TestPng.bytes(4_000));
+            String fileId = dung.client.uploadAvatar(source);
+            dung.client.updateProfile("Dũng", fileId);
+            var own = dung.await(m -> "profile".equals(m.getType()) && "dung".equals(m.getUsername())
+                    && "Dũng".equals(m.getDisplayName()));
+            assertEquals(fileId, own.getAvatarFileId());
         }
     }
 
