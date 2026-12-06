@@ -22,6 +22,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 /** Handles attachment control messages without blocking a session reader on downloads. */
 public final class FileTransfers {
     private static final Set<String> KINDS = Set.of("file", "image", "video", "audio");
+    static final String AVATAR_KIND = "avatar";
+    static final long MAX_AVATAR_BYTES = 256 * 1024;
     private static final Duration BULK_WAIT = Duration.ofSeconds(30);
     private final ChatServer server;
     private final Map<Integer, FileStore.Upload> uploads = new ConcurrentHashMap<>();
@@ -43,14 +45,25 @@ public final class FileTransfers {
         if (stopped || server.registry().sessionOf(session.username()).filter(s -> s.id() == session.id()).isEmpty()) return;
         String to = message.getTo() == null ? ConversationIds.LOBBY : message.getTo();
         if (uploads.containsKey(session.id())) { error(session, "FILE_INVALID", message, to); return; }
-        // Uploading into a direct conversation counts as sending, so it needs friendship too.
-        String acl = server.sendError(session.username(), to);
-        if (acl != null) { error(session, acl, message, to); return; }
-        if (message.getSize() != null && message.getSize() > Protocol.MAX_FILE_BYTES) {
-            error(session, "FILE_TOO_LARGE", message, to); return;
+        boolean avatar = ConversationIds.isAvatar(to);
+        if (avatar) {
+            // Avatars are public to read but only their owner may write; this is the only upload path
+            // that treats an avatar conversation as known, so it cannot leak into DMs or groups.
+            if (!ConversationIds.avatarOwner(to).equals(session.username())) { error(session, "NOT_MEMBER", message, to); return; }
+            if (!AVATAR_KIND.equals(message.getKind())) { error(session, "FILE_INVALID", message, to); return; }
+            if (message.getSize() != null && message.getSize() > MAX_AVATAR_BYTES) {
+                error(session, "AVATAR_TOO_LARGE", message, to); return;
+            }
+        } else {
+            // Uploading into a direct conversation counts as sending, so it needs friendship too.
+            String acl = server.sendError(session.username(), to);
+            if (acl != null) { error(session, acl, message, to); return; }
+            if (message.getSize() != null && message.getSize() > Protocol.MAX_FILE_BYTES) {
+                error(session, "FILE_TOO_LARGE", message, to); return;
+            }
         }
         if (!ConversationIds.isValidFileId(message.getFileId()) || message.getSize() == null
-                || message.getSize() <= 0 || !KINDS.contains(message.getKind() == null ? "" : message.getKind())
+                || message.getSize() <= 0 || !(avatar || KINDS.contains(message.getKind() == null ? "" : message.getKind()))
                 || message.getFileName() == null || message.getMime() == null || message.getMime().length() > 128) {
             error(session, "FILE_INVALID", message, to); return;
         }
@@ -86,7 +99,13 @@ public final class FileTransfers {
             if (upload == null || !upload.metadata().fileId().equals(message.getFileId())) throw new IllegalStateException();
             FileStore.FileMeta meta = upload.complete();
             uploads.remove(session.id(), upload);
-            if (!server.publish(attachment(session, meta))) throw new IllegalStateException();
+            if (ConversationIds.isAvatar(meta.conversationId())) {
+                // An avatar is not a chat message: no history, no broadcast. Only the uploader gets the
+                // usual completion notice so the client knows the fileId is ready for profile_update.
+                String line = JsonCodec.encode(attachment(session, meta));
+                if (!Protocol.fitsLine(line)) throw new IllegalStateException();
+                if (!session.enqueue(line)) server.removeClient(session.id(), ChatServer.REASON_SEND_QUEUE_FULL);
+            } else if (!server.publish(attachment(session, meta))) throw new IllegalStateException();
             ChatServer.LOG.info("[INFO] File " + meta.fileId() + " uploaded by client " + session.id() + " (" + meta.size() + " bytes)");
         } catch (IllegalArgumentException | IllegalStateException | IOException e) {
             abort(session.id());

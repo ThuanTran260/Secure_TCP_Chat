@@ -335,6 +335,8 @@ final class ClientHandler implements Runnable {
                 return handleFriendRequest(session, message);
             case FRIEND_RESPONSE:
                 return handleFriendResponse(session, message);
+            case PROFILE_UPDATE:
+                return handleProfileUpdate(session, message);
             case FILE_START:
                 server.fileTransfers().onStart(session, message); return null;
             case FILE_CHUNK:
@@ -474,6 +476,46 @@ final class ClientHandler implements Runnable {
             }
         }
         return null;
+    }
+
+    /**
+     * Applies a display name and/or avatar change, then sends the stored profile to the sender and to
+     * every online friend. A null field keeps its current value. Taken under the friend store's lock
+     * (the same order as {@link #sendSocialState}) so two quick updates reach friends in order.
+     */
+    private String handleProfileUpdate(ClientSession session, ChatMessage message) {
+        String me = session.username();
+        String avatarFileId = message.getAvatarFileId();
+        try {
+            String name = message.getDisplayName() == null ? null : ProfileStore.normalizeDisplayName(message.getDisplayName());
+            if (avatarFileId != null && !ownsAvatarFile(me, avatarFileId)) return reply(session, "INVALID_PROFILE");
+            ProfileStore.Profile current = server.profiles().get(me);
+            String candidate = JsonCodec.encode(ChatMessage.profile(me, name == null ? current.displayName() : name,
+                    avatarFileId == null ? current.avatarFileId() : avatarFileId));
+            if (!Protocol.fitsLine(candidate)) return reply(session, "INVALID_PROFILE");
+            synchronized (server.friends()) {
+                ProfileStore.Profile updated = server.profiles().update(me, name, avatarFileId);
+                ChatMessage profile = ChatMessage.profile(me, updated.displayName(), updated.avatarFileId());
+                server.sendToUser(me, profile);
+                for (Map.Entry<String, FriendStore.Relation> entry : server.friends().relationsOf(me).entrySet()) {
+                    if (entry.getValue() == FriendStore.Relation.FRIENDS) server.sendToUser(entry.getKey(), profile);
+                }
+            }
+            return null;
+        } catch (IllegalArgumentException e) {
+            return reply(session, "INVALID_PROFILE");
+        } catch (IOException e) {
+            LOG.warning("Profile save failed: " + e.getClass().getSimpleName());
+            return reply(session, "INVALID_PROFILE");
+        }
+    }
+
+    /** True when the file is a completed upload by {@code user} into their own {@code avatar:<user>} conversation. */
+    private boolean ownsAvatarFile(String user, String fileId) throws IOException {
+        FileStore.FileMeta meta = server.files().meta(fileId).orElse(null);
+        return meta != null && user.equals(meta.uploader())
+                && ConversationIds.avatar(user).equals(meta.conversationId())
+                && FileTransfers.AVATAR_KIND.equals(meta.kind());
     }
 
     private String handleHistory(ClientSession session, ChatMessage message) throws IOException {

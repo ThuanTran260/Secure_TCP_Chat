@@ -169,8 +169,12 @@ public final class ChatServer {
     FileStore files() { return files; }
     FileTransfers fileTransfers() { return fileTransfers; }
 
+    /**
+     * Read ACL (history and file downloads). An avatar is readable by any authenticated user; who may
+     * upload to it is decided separately in {@link FileTransfers}, so this never widens a send path.
+     */
     boolean canAccess(String username, String conversationId) {
-        if (ConversationIds.isLobby(conversationId)) return true;
+        if (ConversationIds.isLobby(conversationId) || ConversationIds.isAvatar(conversationId)) return true;
         if (ConversationIds.isDm(conversationId)) {
             List<String> members = ConversationIds.dmMembers(conversationId);
             return members.contains(username) && members.stream().allMatch(users::exists);
