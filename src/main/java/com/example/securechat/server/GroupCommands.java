@@ -4,12 +4,14 @@ import static com.example.securechat.server.ChatServer.LOG;
 
 import com.example.securechat.common.Protocol;
 import com.example.securechat.model.ChatMessage;
+import com.example.securechat.model.ConversationIds;
 import com.example.securechat.model.JsonCodec;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Predicate;
 
 /**
  * Group membership commands (add, remove, leave, rename). Each handler returns the error code to send
@@ -29,6 +31,60 @@ final class GroupCommands {
 
     GroupCommands(ChatServer server) {
         this.server = server;
+    }
+
+    /** Creates a group owned by the actor and sends its first {@code group_info} to the members. */
+    String create(String actor, ChatMessage request) {
+        String name = request.getGroupName();
+        if (name == null || name.isBlank() || name.length() > MAX_NAME_LENGTH || request.getMembers() == null) {
+            return "INVALID_GROUP";
+        }
+        synchronized (lock) {
+            // Invited users keep the order the client sent; the creator joins first and is never listed twice.
+            LinkedHashSet<String> invitedSet = new LinkedHashSet<>();
+            for (String member : request.getMembers()) {
+                String user = UserStore.normalize(member);
+                if (!server.users().exists(user)) return "INVALID_GROUP";
+                if (!user.equals(actor)) invitedSet.add(user);
+            }
+            // Every invited member must be a friend of the creator.
+            for (String member : invitedSet) {
+                if (!server.friends().areFriends(actor, member)) return "NOT_FRIENDS";
+            }
+            List<String> invited = List.copyOf(invitedSet);
+            List<String> membership = new ArrayList<>();
+            membership.add(actor);
+            membership.addAll(invited);
+            if (!fits(ChatMessage.groupInfo(ConversationIds.newGroupId(), name.trim(), membership, actor))) {
+                return "INVALID_GROUP";
+            }
+            GroupStore.Group group;
+            try {
+                group = server.groups().create(name, actor, invited);
+            } catch (IOException | IllegalArgumentException e) {
+                // IllegalArgumentException: no invited member other than the creator.
+                return storeFailure(e);
+            }
+            sendInfo(group);
+            return null;
+        }
+    }
+
+    /**
+     * Hands the user's groups to {@code send}, one {@code group_info} each, under the same lock as every
+     * change, so a concurrent change reaches the user either inside this snapshot or after it, never before
+     * a stale copy of it. Returns false as soon as {@code send} does. Callers must not hold the friend
+     * store's monitor, because this lock is taken before it.
+     */
+    boolean sendGroupsOf(String username, Predicate<ChatMessage> send) {
+        synchronized (lock) {
+            for (GroupStore.Group group : server.groups().groupsOf(username)) {
+                if (!send.test(ChatMessage.groupInfo(group.id(), group.name(), group.members(), group.owner()))) {
+                    return false;
+                }
+            }
+            return true;
+        }
     }
 
     /** Any member may add users who are the actor's own friends. */

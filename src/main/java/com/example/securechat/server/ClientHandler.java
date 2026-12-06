@@ -16,7 +16,6 @@ import java.net.SocketTimeoutException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -278,10 +277,9 @@ final class ClientHandler implements Runnable {
         socket.setSoTimeout(0);
         if (!sendSocialState(session, username)) return ChatServer.REASON_SEND_QUEUE_FULL;
         if (!sendChecked(session, roster())) return ChatServer.REASON_SEND_QUEUE_FULL;
-        for (GroupStore.Group group : server.groups().groupsOf(username)) {
-            if (!sendChecked(session, ChatMessage.groupInfo(group.id(), group.name(), group.members(), group.owner()))) {
-                return ChatServer.REASON_SEND_QUEUE_FULL;
-            }
+        // Under the group lock, so a change made meanwhile cannot be overtaken by this older snapshot.
+        if (!server.groupCommands().sendGroupsOf(username, group -> sendChecked(session, group))) {
+            return ChatServer.REASON_SEND_QUEUE_FULL;
         }
         if (newAccount) {
             // Everyone's member list gained an entry; this session receives a duplicate, which is harmless.
@@ -335,7 +333,7 @@ final class ClientHandler implements Runnable {
             case MESSAGE:
                 return handleChat(session, message);
             case GROUP_CREATE:
-                return handleGroupCreate(session, message);
+                return groupResult(session, server.groupCommands().create(session.username(), message));
             case GROUP_ADD:
                 return groupResult(session, server.groupCommands().add(session.username(), message));
             case GROUP_REMOVE:
@@ -388,42 +386,6 @@ final class ClientHandler implements Runnable {
         if (!server.publish(chat)) {
             return reply(session, "MESSAGE_TOO_LARGE");
         }
-        return null;
-    }
-
-    private String handleGroupCreate(ClientSession session, ChatMessage message) throws IOException {
-        String name = message.getGroupName();
-        if (name == null || name.isBlank() || name.length() > 50 || message.getMembers() == null) {
-            return reply(session, "INVALID_GROUP");
-        }
-        // Invited users keep the order the client sent; the creator joins first and is never listed twice.
-        LinkedHashSet<String> invitedSet = new LinkedHashSet<>();
-        for (String member : message.getMembers()) {
-            String user = UserStore.normalize(member);
-            if (!server.users().exists(user)) return reply(session, "INVALID_GROUP");
-            if (!user.equals(session.username())) invitedSet.add(user);
-        }
-        // Every invited member must be a friend of the creator.
-        for (String member : invitedSet) {
-            if (!server.friends().areFriends(session.username(), member)) {
-                return reply(session, "NOT_FRIENDS");
-            }
-        }
-        List<String> invited = List.copyOf(invitedSet);
-        List<String> membership = new ArrayList<>();
-        membership.add(session.username());
-        membership.addAll(invited);
-        if (!Protocol.fitsLine(JsonCodec.encode(ChatMessage.groupInfo(ConversationIds.newGroupId(), name.trim(), membership, session.username())))) {
-            return reply(session, "INVALID_GROUP");
-        }
-        GroupStore.Group group;
-        try {
-            group = server.groups().create(name, session.username(), invited);
-        } catch (IllegalArgumentException e) {
-            // No invited member other than the creator.
-            return reply(session, "INVALID_GROUP");
-        }
-        server.deliver(group.id(), JsonCodec.encode(ChatMessage.groupInfo(group.id(), group.name(), group.members(), group.owner())));
         return null;
     }
 

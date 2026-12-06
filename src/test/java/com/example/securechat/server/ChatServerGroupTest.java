@@ -263,16 +263,27 @@ class ChatServerGroupTest extends ServerFeatureTestSupport {
         first.join();
         second.join();
 
+        // Each change sends group_info and then its notice, so the notice that follows a 4-member group_info
+        // belongs to the second change: after it, the last group_info a member holds is the final state.
         List<ChatMessage> finals = new ArrayList<>();
-        for (RawTlsClient member : List.of(an, binh, dung, em)) {
-            finals.add(await(member, m -> "group_info".equals(m.getType()) && id.equals(m.getTo())
-                    && m.getMembers().size() == 4));
-        }
+        for (RawTlsClient member : List.of(an, binh, dung, em)) finals.add(lastGroupInfoAfterFinalNotice(member, id));
+        assertEquals(4, finals.get(0).getMembers().size());
         for (ChatMessage info : finals) {
             assertEquals(finals.get(0).getMembers(), info.getMembers());
             assertEquals(finals.get(0).getOwner(), info.getOwner());
         }
         assertEquals(finals.get(0).getMembers(), server.groups().find(id).orElseThrow().members());
+    }
+
+    /** Reads group lines until a notice follows a 4-member group_info; returns the last group_info seen. */
+    private ChatMessage lastGroupInfoAfterFinalNotice(RawTlsClient client, String groupId) throws IOException {
+        ChatMessage last = null;
+        while (true) {
+            ChatMessage m = await(client, x -> groupId.equals(x.getTo())
+                    && ("group_info".equals(x.getType()) || "group_notice".equals(x.getType())));
+            if ("group_info".equals(m.getType())) last = m;
+            else if (last != null && last.getMembers().size() == 4) return last;
+        }
     }
 
     @Test void addBeyondLineLimitRejected() throws Exception {
