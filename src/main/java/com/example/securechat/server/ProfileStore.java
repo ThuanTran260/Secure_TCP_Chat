@@ -3,10 +3,8 @@ package com.example.securechat.server;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.text.Normalizer;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -70,14 +68,6 @@ public final class ProfileStore {
     }
 
     private void persist() throws IOException {
-        Path temporary = Files.createTempFile(file.getParent(), "profiles-", ".tmp");
-        try {
-            JSON.writeValue(temporary.toFile(), List.copyOf(profiles.values()));
-            try {
-                Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-            } catch (AtomicMoveNotSupportedException e) {
-                Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
-            }
-        } finally { Files.deleteIfExists(temporary); }
+        JsonFiles.writeAtomically(file, "profiles-", List.copyOf(profiles.values()));
     }
 }
