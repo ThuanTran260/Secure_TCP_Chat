@@ -3,6 +3,8 @@ package com.example.securechat.client;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.example.securechat.common.Protocol;
+import com.example.securechat.model.ChatMessage;
+import com.example.securechat.server.FriendStore;
 import com.example.securechat.testsupport.ChatPeers;
 import com.example.securechat.testsupport.ControlledTlsServer;
 import com.example.securechat.testsupport.TestPng;
@@ -10,6 +12,8 @@ import com.example.securechat.testsupport.TestTls;
 import java.io.RandomAccessFile;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Random;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
@@ -260,6 +264,88 @@ class ChatClientExtTest {
         try (ControlledTlsServer server = new ControlledTlsServer(); ChatClient client = new ChatClient(TestTls.client())) {
             client.connect("localhost", server.port(), Protocol.CONNECT_TIMEOUT_MS);
             assertTrue(client.register("dung", "Dung@123".toCharArray()).getSuccess());
+        }
+    }
+
+    /** Starts a server whose friends.json makes each consecutive pair of names friends. */
+    private ChatPeers peersWithFriendPairs(String... pairs) throws Exception {
+        Path data = dir.resolve("data");
+        FriendStore store = new FriendStore(data.resolve("friends.json"));
+        for (int i = 0; i < pairs.length; i += 2) store.makeFriends(pairs[i], pairs[i + 1]);
+        return new ChatPeers(data);
+    }
+
+    @Test void addGroupMembersReachesEveryMember() throws Exception {
+        try (ChatPeers env = peersWithFriendPairs("an", "binh", "an", "chi")) {
+            var an = env.login("an");
+            var binh = env.login("binh");
+            var chi = env.login("chi");
+            an.client.createGroup("Nhóm ba người", List.of("binh"));
+            String groupId = an.awaitType("group_info").getTo();
+            binh.await(m -> "group_info".equals(m.getType()) && groupId.equals(m.getTo()));
+            an.client.addGroupMembers(groupId, List.of("chi"));
+            for (var peer : List.of(an, binh, chi)) {
+                var info = peer.await(m -> "group_info".equals(m.getType()) && groupId.equals(m.getTo())
+                        && m.getMembers().contains("chi"));
+                assertEquals(List.of("an", "binh", "chi"), info.getMembers());
+                assertEquals("an", info.getOwner());
+            }
+        }
+    }
+
+    @Test void requestFileListReturnsSharedImageThenEnd() throws Exception {
+        try (ChatPeers env = peersWithFriendPairs("an", "binh")) {
+            var an = env.login("an");
+            var binh = env.login("binh");
+            an.client.createGroup("Nhóm ảnh", List.of("binh"));
+            String groupId = an.awaitType("group_info").getTo();
+            Path image = Files.write(dir.resolve("photo.png"), TestPng.bytes(4_000));
+            String fileId = an.client.uploadFile(groupId, image, "image");
+            binh.await(m -> "message".equals(m.getType()) && fileId.equals(m.getFileId()));
+            binh.client.requestFileList(groupId);
+            // Collect every line up to file_list_end so a stray extra file_info cannot be skipped silently.
+            List<ChatMessage> listed = new ArrayList<>();
+            ChatMessage line;
+            while (!"file_list_end".equals((line = binh.await(m -> "file_info".equals(m.getType())
+                    || "file_list_end".equals(m.getType()))).getType())) {
+                listed.add(line);
+            }
+            assertEquals(1, listed.size());
+            assertEquals(fileId, listed.get(0).getFileId());
+            assertEquals("image", listed.get(0).getKind());
+            assertEquals(groupId, listed.get(0).getTo());
+            assertEquals(groupId, line.getTo());
+        }
+    }
+
+    @Test void leaveGroupSendsLeaverGroupInfoWithoutSelf() throws Exception {
+        try (ChatPeers env = peersWithFriendPairs("an", "binh")) {
+            var an = env.login("an");
+            var binh = env.login("binh");
+            an.client.createGroup("Nhóm rời", List.of("binh"));
+            String groupId = binh.await(m -> "group_info".equals(m.getType())).getTo();
+            binh.client.leaveGroup(groupId);
+            var info = binh.await(m -> "group_info".equals(m.getType()) && groupId.equals(m.getTo())
+                    && !m.getMembers().contains("binh"));
+            assertEquals(List.of("an"), info.getMembers());
+            assertEquals("an", info.getOwner());
+        }
+    }
+
+    @Test void removeAndRenameGroupReachServer() throws Exception {
+        try (ChatPeers env = peersWithFriendPairs("an", "binh")) {
+            var an = env.login("an");
+            var binh = env.login("binh");
+            an.client.createGroup("Nhóm cũ", List.of("binh"));
+            String groupId = binh.await(m -> "group_info".equals(m.getType())).getTo();
+            an.client.renameGroup(groupId, "Nhóm mới");
+            assertEquals("Nhóm mới", binh.await(m -> "group_info".equals(m.getType())
+                    && "Nhóm mới".equals(m.getGroupName())).getGroupName());
+            an.client.removeGroupMember(groupId, "binh");
+            // The removed member gets one last group_info that no longer lists them.
+            var info = binh.await(m -> "group_info".equals(m.getType()) && groupId.equals(m.getTo())
+                    && !m.getMembers().contains("binh"));
+            assertEquals(List.of("an"), info.getMembers());
         }
     }
 }

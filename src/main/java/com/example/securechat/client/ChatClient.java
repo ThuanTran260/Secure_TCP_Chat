@@ -241,6 +241,31 @@ public final class ChatClient implements AutoCloseable {
         writeLine(JsonCodec.encode(ChatMessage.groupCreate(name, members)));
     }
 
+    /** Adds members to a group; every member, including the new ones, then receives {@code group_info}. */
+    public void addGroupMembers(String groupId, List<String> usernames) throws IOException {
+        writeLine(JsonCodec.encode(ChatMessage.groupAdd(groupId, usernames)));
+    }
+
+    /** Removes one member; only the owner may do this. The removed user also receives {@code group_info}. */
+    public void removeGroupMember(String groupId, String username) throws IOException {
+        writeLine(JsonCodec.encode(ChatMessage.groupRemove(groupId, username)));
+    }
+
+    /** Leaves a group; the leaver receives a {@code group_info} that no longer lists them. */
+    public void leaveGroup(String groupId) throws IOException {
+        writeLine(JsonCodec.encode(ChatMessage.groupLeave(groupId)));
+    }
+
+    /** Renames a group; only the owner may do this. */
+    public void renameGroup(String groupId, String name) throws IOException {
+        writeLine(JsonCodec.encode(ChatMessage.groupRename(groupId, name)));
+    }
+
+    /** Asks for the shared files of a conversation; they arrive as {@code file_info} lines then {@code file_list_end}. */
+    public void requestFileList(String conversationId) throws IOException {
+        writeLine(JsonCodec.encode(ChatMessage.fileListRequest(conversationId)));
+    }
+
     /** Asks the server for users matching {@code query}; hits arrive as {@code search_result} then {@code search_end}. */
     public void searchUsers(String query) throws IOException {
         writeLine(JsonCodec.encode(ChatMessage.userSearch(query)));
