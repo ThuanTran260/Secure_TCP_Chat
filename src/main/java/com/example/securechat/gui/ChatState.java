@@ -292,6 +292,8 @@ public final class ChatState {
     }
     public void addListener(Runnable listener) { listeners.add(Objects.requireNonNull(listener)); }
     public void removeListener(Runnable listener) { listeners.remove(listener); }
+    /** For tests: how many views are following this state. */
+    int listenerCount() { return listeners.size(); }
     private void notifyListeners() { List.copyOf(listeners).forEach(Runnable::run); }
     private static long timestamp(ChatMessage message) { return message.getTimestamp() == null ? 0L : message.getTimestamp(); }
 }

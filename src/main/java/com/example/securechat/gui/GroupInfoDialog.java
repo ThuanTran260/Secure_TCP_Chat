@@ -41,6 +41,8 @@ public final class GroupInfoDialog extends Dialog<Void> {
     private final Button rename = new Button("Đổi tên nhóm");
     private final Button addMembers = new Button("Thêm thành viên");
     private final VBox memberRows = new VBox(8);
+    /** Registered on the state and the avatar cache only while the dialog is shown. */
+    private final Runnable listener = this::render;
     private final FlowPane mediaGrid = new FlowPane(8, 8);
     /** The media grid with the button that asks for its next page. */
     private final VBox mediaBox = new VBox(mediaGrid);
@@ -85,18 +87,29 @@ public final class GroupInfoDialog extends Dialog<Void> {
         VBox content = new VBox(12, top, tabs, leave); content.setPadding(new Insets(8)); content.setPrefSize(440, 520);
         VBox.setVgrow(tabs, Priority.ALWAYS);
         getDialogPane().setContent(content);
+        // Taken now: a closed dialog's pane has no scene when the showing event of its next opening fires.
+        Window window = getDialogPane().getScene().getWindow();
         setOnShowing(event -> {
-            Window window = getDialogPane().getScene().getWindow();
             media = new MediaBubbles(client, cache, work, window, errors);
             shownFiles = null;
             mediaOpened = photos.isSelected();
             runner.accept(() -> client.requestFileList(groupId));
             refresh();
+            listen();
         });
-        setOnHidden(event -> { if (media != null) media.dispose(); media = null; });
-        state.addListener(this::render);
+        setOnHidden(event -> { unlisten(); if (media != null) media.dispose(); media = null; });
+    }
+
+    private void listen() {
+        unlisten(); // showing fires again for a dialog that is already open
+        state.addListener(listener);
         // Member rows are built with letter avatars first; redraw them once a photo has downloaded.
-        avatars.addLoadListener(this::render);
+        avatars.addLoadListener(listener);
+    }
+
+    private void unlisten() {
+        state.removeListener(listener);
+        avatars.removeLoadListener(listener);
     }
 
     /** Files shown under Ảnh/Video: images and videos, in the given order. */

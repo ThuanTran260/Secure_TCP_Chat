@@ -63,6 +63,7 @@ public final class ProfileWindow {
     private final VBox photos = new VBox(10);
     /** Kept for the life of the window, so a new album list or a reopening shows as many photos as before. */
     private final TilePages pages = new TilePages();
+    /** Registered on the state and the avatar cache only while the window is shown. */
     private final Runnable listener = this::render;
     /** Shows the photo chooser (null result = cancelled); tests replace it, the native dialog cannot be driven. */
     Function<FileChooser, File> openDialog = chooser -> chooser.showOpenDialog(stage);
@@ -99,9 +100,7 @@ public final class ProfileWindow {
         Scene scene = new Scene(scroll, WIDTH, HEIGHT);
         scene.getStylesheets().add(ChatApp.class.getResource("zalo.css").toExternalForm());
         stage.initOwner(owner); stage.setTitle("Thông tin tài khoản"); stage.setScene(scene);
-        stage.setOnHidden(event -> state.removeListener(listener));
-        // The avatar is a letter circle until the photo has downloaded.
-        avatars.addLoadListener(() -> { if (stage.isShowing()) render(); });
+        stage.setOnHidden(event -> { state.removeListener(listener); avatars.removeLoadListener(listener); });
     }
 
     /** Opens the window; one that is already open is brought to the front and fetched again. */
@@ -118,6 +117,8 @@ public final class ProfileWindow {
         requestedFor = state.profileStale(username) ? relation() : null;
         requestProfile();
         state.addListener(listener);
+        // The avatar is a letter circle until the photo has downloaded.
+        avatars.addLoadListener(listener);
         render();
         stage.show();
     }

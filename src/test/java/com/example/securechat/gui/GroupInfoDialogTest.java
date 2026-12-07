@@ -18,6 +18,7 @@ import javafx.application.Platform;
 import javafx.scene.Node;
 import javafx.scene.Parent;
 import javafx.scene.control.Button;
+import javafx.scene.control.Labeled;
 import javafx.scene.control.TabPane;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
@@ -27,6 +28,7 @@ import static com.example.securechat.gui.VideoPlayerTest.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class GroupInfoDialogTest {
+    private static final String GROUP = "group:00000000-0000-0000-0000-000000000001";
     private static ChatState.SharedFile file(String id, String kind) {
         return new ChatState.SharedFile(id, id + ".bin", "application/octet-stream", 1, kind, "an", 1L, null);
     }
@@ -64,6 +66,44 @@ class GroupInfoDialogTest {
 
     @Test void formatSizeIgnoresNegativeValues() {
         assertEquals("0 B", GroupInfoDialog.formatSize(-5));
+    }
+
+    @Test @Timeout(45) void listensOnlyWhileShown(@TempDir Path dir) {
+        try { Platform.startup(() -> {}); } catch (IllegalStateException alreadyStarted) { }
+        runFx(() -> {
+            Platform.setImplicitExit(false);
+            ChatState state = new ChatState("an");
+            state.apply(ChatMessage.groupInfo(GROUP, "Nhóm", List.of("an", "binh"), "an"));
+            MediaCache cache = new MediaCache(dir);
+            AvatarImages avatars = new AvatarImages(null, cache, () -> { });
+            GroupInfoDialog dialog = new GroupInfoDialog(null, null, state, avatars, cache, GROUP,
+                    action -> { }, Runnable::run, failure -> { }, user -> { });
+            assertListeners(state, avatars, 0);
+            for (int opening = 0; opening < 2; opening++) {
+                dialog.show();
+                dialog.show(); // fires the showing event again, which must not register twice
+                assertListeners(state, avatars, 1);
+                dialog.hide();
+                assertListeners(state, avatars, 0);
+            }
+            // A change made while hidden is on screen at the next opening, and later ones keep arriving.
+            state.apply(ChatMessage.groupInfo(GROUP, "Đổi lúc đóng", List.of("an", "binh"), "an"));
+            dialog.show();
+            assertTrue(shows(dialog, "Đổi lúc đóng"));
+            state.apply(ChatMessage.groupInfo(GROUP, "Đổi lúc mở", List.of("an", "binh"), "an"));
+            assertTrue(shows(dialog, "Đổi lúc mở"));
+            dialog.hide();
+        });
+    }
+
+    private static boolean shows(GroupInfoDialog dialog, String text) {
+        return nodes(dialog).stream().anyMatch(node -> node instanceof Labeled labeled && text.equals(labeled.getText()));
+    }
+
+    /** The avatar cache always keeps the listener it was built with. */
+    private static void assertListeners(ChatState state, AvatarImages avatars, int windows) {
+        assertEquals(windows, state.listenerCount(), "state listeners");
+        assertEquals(windows + 1, avatars.loadListenerCount(), "avatar load listeners");
     }
 
     @Test @Timeout(45) void groupPhotosDownloadOnlyFromTheMediaTabOnePageAtATime(@TempDir Path dir) throws Exception {

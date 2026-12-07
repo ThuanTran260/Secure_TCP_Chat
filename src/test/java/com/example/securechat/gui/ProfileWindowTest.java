@@ -384,6 +384,26 @@ class ProfileWindowTest {
         assertFalse(profileTexts().contains("Xem thêm"), profileTexts().toString());
     }
 
+    @Test void listensOnlyWhileShown() {
+        runFx(() -> {
+            ChatState state = new ChatState("an");
+            AvatarImages avatars = new AvatarImages(null, new MediaCache(dir.resolve("unused")), () -> { });
+            ProfileWindow window = new ProfileWindow(null, null, state, avatars, null, "an", "binh",
+                    action -> { }, IO, user -> { }, user -> { }, (image, title) -> { });
+            assertEquals(0, state.listenerCount());
+            assertEquals(1, avatars.loadListenerCount(), "only the one the cache was built with");
+            for (int opening = 0; opening < 2; opening++) {
+                window.show();
+                window.show(); // brought to the front, not registered twice
+                assertEquals(1, state.listenerCount());
+                assertEquals(2, avatars.loadListenerCount());
+                window.close();
+                assertEquals(0, state.listenerCount());
+                assertEquals(1, avatars.loadListenerCount());
+            }
+        });
+    }
+
     private void postAlbum(int count) throws Exception {
         Path picture = dir.resolve("dalat.png");
         ImageIO.write(new BufferedImage(8, 8, BufferedImage.TYPE_INT_RGB), "png", picture.toFile());
