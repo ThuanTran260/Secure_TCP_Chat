@@ -124,7 +124,7 @@ Trên màn hình đăng nhập của giao diện, chọn **Chưa có tài khoả
 
 ## 9. Kiểm thử
 
-Chạy toàn bộ **560 test** tự động (đếm từ `target/surefire-reports` sau `mvn -q test` trên nhánh `feat/zalo-social`; dùng `mvn -q clean test` để xóa báo cáo cũ trước khi đếm), gồm test hội thoại, media, client, 11 tiêu chí đầu-cuối, tính năng bạn bè/hồ sơ và nhóm:
+Chạy toàn bộ **567 test** tự động (đếm từ `target/surefire-reports` sau `mvn -q test` trên nhánh `feat/zalo-social`; dùng `mvn -q clean test` để xóa báo cáo cũ trước khi đếm), gồm test hội thoại, media, client, 11 tiêu chí đầu-cuối, tính năng bạn bè/hồ sơ và nhóm:
 
 ```powershell
 mvn -q test
@@ -258,12 +258,12 @@ Phân công agent và các quyết định tích hợp nằm tại [`docs/agent-
 - `file_start` và `file_info` có `caption` tùy chọn: tối đa 200 code point sau khi `strip()`, không có ký tự điều khiển; chuỗi rỗng coi như không có chú thích. Chỉ upload vào album mới dùng `caption`: chú thích sai trả `FILE_INVALID`; upload khác bỏ qua trường này.
 - Album `album:<username>` (không phải hội thoại chat): chỉ chủ album gửi `file_start` với kind `image`, tối đa 10 MB (`10 * 1024 * 1024`); người khác trả `NOT_MEMBER`, kind khác trả `FILE_INVALID`, quá dung lượng trả `FILE_TOO_LARGE`. Upload xong không phát vào chat, người gửi chỉ nhận thông báo hoàn tất. `file_list_request` và `file_get` trên album: chủ album hoặc bạn bè được xem (danh sách tối đa 200 mục mới nhất, kết thúc bằng `file_list_end`); người khác trả `NOT_FRIENDS`.
 - Ảnh bìa: `file_start` với kind `cover` và `to` là `avatar:<username>` (chủ tài khoản), tối đa 512 KB (`512 * 1024`, `FILE_TOO_LARGE` nếu quá), PNG có IHDR rộng tối đa 960 và cao tối đa 320. Không phải PNG hoặc vượt kích thước trả `FILE_INVALID`.
-- Mọi upload kind `image` (album và chat, bất kỳ hội thoại nào) bị giới hạn 64 triệu pixel (`MAX_IMAGE_PIXELS = 64_000_000`, rộng × cao đọc từ header PNG, JPEG, GIF, BMP): quá giới hạn, rộng/cao ≤ 0 hoặc header không đọc được trả `FILE_INVALID` và không lưu gì; định dạng khác được nhận như trước.
+- Mọi upload kind `image` (album và chat, bất kỳ hội thoại nào) bị giới hạn 64 triệu pixel (`MAX_IMAGE_PIXELS = 64_000_000`, rộng × cao đọc từ header PNG, JPEG, GIF, BMP; GIF động tính số frame × rộng × cao; BMP top-down có chiều cao âm được tính theo giá trị tuyệt đối): quá giới hạn, rộng/cao ≤ 0 hoặc header không đọc được trả `FILE_INVALID` và không lưu gì; định dạng khác được nhận như trước.
 - `file_delete` với `fileId` xóa một ảnh trong album của chính mình và nhận `file_deleted` với cùng `fileId`. Lỗi: `NOT_MEMBER` (không phải chủ album), `FILE_INVALID` (file không phải ảnh album, không tồn tại hoặc không xóa được). Sau khi xóa, `file_get` trả `FILE_NOT_FOUND`.
 
 **Kiểm thử**
 
-- `mvn -q test` trên nhánh này: **560 test, 0 failure** (đếm từ `target/surefire-reports`), khớp với con số ở mục 9.
+- `mvn -q test` trên nhánh này: **567 test, 0 failure** (đếm từ `target/surefire-reports`), khớp với con số ở mục 9.
 - Test mới cho tính năng này: `ChatServerFriendTest`, `ChatServerProfileTest`, `ChatClientExtTest`, `ChatStateTest`, `AvatarImagesTest`.
 - Chưa kiểm tra bằng tay: các thao tác GUI của kết bạn, hủy kết bạn, đăng xuất, tìm kiếm và hồ sơ. Trạng thái nằm tại [`docs/acceptance-zalo.md`](docs/acceptance-zalo.md) (**Chờ kiểm tra thủ công**).
 
