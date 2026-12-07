@@ -2,12 +2,15 @@ package com.example.securechat.gui;
 
 import com.example.securechat.client.ChatClient;
 import com.example.securechat.model.ConversationIds;
+import java.io.File;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import javafx.application.Platform;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
@@ -18,13 +21,15 @@ import javafx.scene.control.*;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import javafx.scene.layout.*;
+import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 import javafx.stage.Window;
 
 /**
  * One user's profile page: cover, avatar, relation buttons, personal information, shared groups and the photo
- * timeline. It follows {@link ChatState} only while shown, and every client call runs through {@code runner},
- * so none of them happens on the FX thread.
+ * timeline; on my own page also editing the profile and posting or deleting photos. It follows
+ * {@link ChatState} only while shown, and every client call runs through {@code runner}, so none of them
+ * happens on the FX thread.
  */
 public final class ProfileWindow {
     private static final int WIDTH = 480;
@@ -32,6 +37,7 @@ public final class ProfileWindow {
     private static final int COVER_HEIGHT = WIDTH / 3;
     private static final int AVATAR = 96;
     private static final int TILE = 136;
+    private static final int MAX_CAPTION = 200;
 
     private final ChatClient client;
     private final ChatState state;
@@ -54,6 +60,8 @@ public final class ProfileWindow {
     private final VBox sharedGroups = new VBox();
     private final VBox photos = new VBox(10);
     private final Runnable listener = this::render;
+    /** Shows the photo chooser (null result = cancelled); tests replace it, the native dialog cannot be driven. */
+    Function<FileChooser, File> openDialog = chooser -> chooser.showOpenDialog(stage);
 
     // What is on screen, so that a state change which does not concern this page leaves it untouched.
     private ProfileModel shownModel;
@@ -181,9 +189,10 @@ public final class ProfileWindow {
     private List<Node> buttons(ProfileModel model) {
         if (model.self()) {
             Button edit = new Button("Chỉnh sửa"); edit.getStyleClass().add("secondary-button");
-            edit.setOnAction(event -> new ProfileDialog(stage, state, avatars, me).showAndWait()
-                    .ifPresent(result -> runner.accept(() -> ProfileDialog.apply(client, result))));
-            return List.of(edit);
+            edit.setOnAction(event -> editProfile());
+            Button post = new Button("Đăng ảnh"); post.getStyleClass().add("primary-button");
+            post.setOnAction(event -> postPhoto());
+            return List.of(edit, post);
         }
         Button relation = new Button(model.relationButton()); relation.getStyleClass().add("secondary-button");
         relation.setDisable(!model.relationEnabled());
@@ -198,6 +207,57 @@ public final class ProfileWindow {
         Button message = new Button("Nhắn tin"); message.getStyleClass().add("primary-button");
         message.setOnAction(event -> { openDm.accept(username); close(); });
         return List.of(message, relation);
+    }
+
+    /** A logout while a dialog is open closes this window, and then nothing must be sent. */
+    private void runIfShowing(MainView.Work work) {
+        if (stage.isShowing()) runner.accept(work);
+    }
+
+    private void editProfile() {
+        new ProfileEditDialog(stage, state, avatars, me).showAndWait().ifPresent(result -> runIfShowing(() -> {
+            ProfileEditDialog.apply(client, result);
+            // The profile broadcast carries no birth date, gender or bio.
+            client.requestProfile(me);
+        }));
+    }
+
+    private void postPhoto() {
+        FileChooser chooser = new FileChooser(); chooser.setTitle("Đăng ảnh");
+        chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("Ảnh", "*.png", "*.jpg", "*.jpeg", "*.gif"));
+        File file = openDialog.apply(chooser);
+        if (file == null || !stage.isShowing()) return;
+        askCaption(file).ifPresent(caption -> runIfShowing(() -> {
+            client.uploadAlbumPhoto(file.toPath(), caption.isEmpty() ? null : caption);
+            client.requestFileList(ConversationIds.album(me));
+        }));
+    }
+
+    /** Shows the picked photo and asks for its caption; empty when cancelled. */
+    private Optional<String> askCaption(File file) {
+        Dialog<String> dialog = new Dialog<>();
+        dialog.initOwner(stage); dialog.setTitle("Đăng ảnh");
+        dialog.getDialogPane().getStylesheets().add(ChatApp.class.getResource("zalo.css").toExternalForm());
+        ImageView picture = new ImageView(new Image(file.toURI().toString(), 320, 320, true, true));
+        TextField caption = new TextField(); caption.setPromptText("Chú thích");
+        caption.setTextFormatter(new TextFormatter<String>(
+                change -> ProfileEditDialog.validText(change.getControlNewText(), MAX_CAPTION) ? change : null));
+        VBox content = new VBox(8, picture, new Label("Chú thích"), caption);
+        content.setPadding(new Insets(8)); content.setPrefWidth(340);
+        dialog.getDialogPane().setContent(content);
+        ButtonType post = new ButtonType("Đăng ảnh", ButtonBar.ButtonData.OK_DONE);
+        dialog.getDialogPane().getButtonTypes().addAll(post, new ButtonType("Hủy", ButtonBar.ButtonData.CANCEL_CLOSE));
+        dialog.setResultConverter(button -> button == post ? caption.getText().strip() : null);
+        return dialog.showAndWait();
+    }
+
+    private void confirmDelete(String fileId) {
+        ButtonType yes = new ButtonType("Xóa ảnh", ButtonBar.ButtonData.OK_DONE);
+        Alert confirm = new Alert(Alert.AlertType.CONFIRMATION, "Bạn có chắc muốn xóa ảnh này?",
+                yes, new ButtonType("Hủy", ButtonBar.ButtonData.CANCEL_CLOSE));
+        confirm.initOwner(stage); confirm.setTitle("Xóa ảnh"); confirm.setHeaderText(null);
+        confirm.showAndWait().filter(button -> button == yes)
+                .ifPresent(button -> runIfShowing(() -> client.deletePhoto(fileId)));
     }
 
     private static Label heading(String text) {
@@ -244,6 +304,11 @@ public final class ProfileWindow {
         if (file.caption() != null && !file.caption().isBlank()) {
             Label caption = new Label(file.caption()); caption.setWrapText(true); caption.setMaxWidth(TILE);
             post.getChildren().add(caption);
+        }
+        if (username.equals(me)) {
+            Button delete = new Button("Xóa ảnh"); delete.getStyleClass().add("small-button");
+            delete.setOnAction(event -> confirmDelete(file.fileId()));
+            post.getChildren().add(delete);
         }
         return post;
     }

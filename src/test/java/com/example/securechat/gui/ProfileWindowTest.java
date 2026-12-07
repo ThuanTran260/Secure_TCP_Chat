@@ -4,17 +4,21 @@ import com.example.securechat.model.ChatMessage;
 import com.example.securechat.testsupport.ChatPeers;
 import java.awt.image.BufferedImage;
 import java.nio.file.Path;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import javafx.application.Platform;
+import javafx.event.Event;
 import javafx.scene.Node;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
 import javafx.scene.control.*;
 import javafx.scene.image.ImageView;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
 import javafx.stage.Stage;
 import javafx.stage.Window;
 import javax.imageio.ImageIO;
@@ -111,6 +115,7 @@ class ProfileWindowTest {
 
         List<String> texts = profileTexts();
         assertTrue(texts.containsAll(List.of("Hôm nay", "Chiều Đà Lạt")), texts.toString());
+        assertFalse(texts.contains("Xóa ảnh") || texts.contains("Đăng ảnh"), "Only the owner may post or delete: " + texts);
         runFx(() -> click(thumbnails().get(0)));
         assertEquals(1, fx(() -> showing("dalat.png").size()), "The large image window should be open");
 
@@ -124,7 +129,7 @@ class ProfileWindowTest {
         assertEquals(2, fx(() -> showing(TITLE).size()));
         List<String> mine = fx(() -> showing(TITLE).stream().map(ProfileWindowTest::texts)
                 .filter(texts -> texts.contains("@an")).findFirst().orElseThrow());
-        assertTrue(mine.containsAll(List.of("Chỉnh sửa", "Thông tin cá nhân", "Hình ảnh")), mine.toString());
+        assertTrue(mine.containsAll(List.of("Chỉnh sửa", "Đăng ảnh", "Thông tin cá nhân", "Hình ảnh")), mine.toString());
         assertFalse(mine.stream().anyMatch(text -> text.startsWith("Nhóm chung")), mine.toString());
 
         runFx(view::dispose);
@@ -188,6 +193,94 @@ class ProfileWindowTest {
             view.onMessage(ChatMessage.searchEnd("chi"));
         });
         assertOpens("@chi", () -> click(label(root(showing("Thêm bạn").get(0)), "@chi")));
+    }
+
+    @Test void editSavesTheChangesAndAsksForMyProfileAgain() throws Exception {
+        runFx(() -> view.openProfile("an"));
+        deliver("profile_info");
+
+        Platform.runLater(() -> button(showing(TITLE).get(0), "Chỉnh sửa").fire());
+        waitFor(() -> fx(() -> !showing("Chỉnh sửa").isEmpty()), 8_000);
+        runFx(() -> {
+            Window dialog = showing("Chỉnh sửa").get(0);
+            assertTrue(button(dialog, "Lưu").isDisabled(), "Nothing has changed yet");
+            DatePicker birth = find(dialog, DatePicker.class);
+            birth.getEditor().setText("31/02/2000");
+            assertTrue(button(dialog, "Lưu").isDisabled(), "Not a date");
+            birth.getEditor().setText("17/05/2004");
+            @SuppressWarnings("unchecked")
+            ComboBox<String> gender = find(dialog, ComboBox.class);
+            gender.setValue("Nữ");
+            field(dialog, "Giới thiệu").setText("Xin chào");
+            button(dialog, "Lưu").fire();
+        });
+        deliver("profile_info");
+
+        List<String> mine = profileTexts();
+        assertTrue(mine.containsAll(List.of("Nữ", "17/05/2004", "Xin chào")), mine.toString());
+
+        // Enter on an impossible date must neither save nor turn into a cleared date.
+        Platform.runLater(() -> button(showing(TITLE).get(0), "Chỉnh sửa").fire());
+        waitFor(() -> fx(() -> !showing("Chỉnh sửa").isEmpty()), 8_000);
+        runFx(() -> {
+            Window dialog = showing("Chỉnh sửa").get(0);
+            DatePicker birth = find(dialog, DatePicker.class);
+            TextField editor = birth.getEditor();
+            editor.setText("31/02/2000");
+            Event.fireEvent(editor, new KeyEvent(KeyEvent.KEY_PRESSED, "", "", KeyCode.ENTER, false, false, false, false));
+            Event.fireEvent(editor, new KeyEvent(KeyEvent.KEY_RELEASED, "", "", KeyCode.ENTER, false, false, false, false));
+            assertTrue(dialog.isShowing());
+            assertEquals(LocalDate.of(2004, 5, 17), birth.getValue());
+            assertEquals("31/02/2000", editor.getText());
+            assertTrue(button(dialog, "Lưu").isDisabled(), "Not a date");
+            button(dialog, "Hủy").fire();
+        });
+    }
+
+    @Test void postedPhotoAppearsWithItsCaptionAndCanBeDeleted() throws Exception {
+        Path picture = dir.resolve("hue.png");
+        ImageIO.write(new BufferedImage(8, 8, BufferedImage.TYPE_INT_RGB), "png", picture.toFile());
+        runFx(() -> {
+            view.openProfile("an");
+            view.profileWindows.get("an").openDialog = chooser -> picture.toFile();
+        });
+        deliver("profile_info");
+        deliver("file_list_end");
+
+        Platform.runLater(() -> button(showing(TITLE).get(0), "Đăng ảnh").fire());
+        waitFor(() -> fx(() -> !showing("Đăng ảnh").isEmpty()), 8_000);
+        runFx(() -> {
+            Window dialog = showing("Đăng ảnh").get(0);
+            field(dialog, "Chú thích").setText("  Mưa Huế  ");
+            button(dialog, "Đăng ảnh").fire();
+        });
+        deliver("message");
+        deliver("file_info");
+        deliver("file_list_end");
+        assertTrue(profileTexts().containsAll(List.of("Mưa Huế", "Xóa ảnh")), profileTexts().toString());
+        assertFalse(fx(() -> texts(view).stream().anyMatch(text -> text.contains("hue.png"))), "No chat shows the album post");
+
+        Platform.runLater(() -> button(showing(TITLE).get(0), "Xóa ảnh").fire());
+        waitFor(() -> fx(() -> !showing("Xóa ảnh").isEmpty()), 8_000);
+        runFx(() -> {
+            Window confirm = showing("Xóa ảnh").get(0);
+            assertTrue(texts(confirm).contains("Bạn có chắc muốn xóa ảnh này?"), texts(confirm).toString());
+            button(confirm, "Xóa ảnh").fire();
+        });
+        deliver("file_deleted");
+
+        assertTrue(profileTexts().contains("Chưa có ảnh nào"), profileTexts().toString());
+    }
+
+    private static <T extends Node> T find(Window window, Class<T> type) {
+        return nodes(root(window)).stream().filter(type::isInstance).map(type::cast).findFirst()
+                .orElseThrow(() -> new AssertionError("No " + type.getSimpleName()));
+    }
+
+    private static TextField field(Window window, String prompt) {
+        return nodes(root(window)).stream().filter(TextField.class::isInstance).map(TextField.class::cast)
+                .filter(field -> prompt.equals(field.getPromptText())).findFirst()
+                .orElseThrow(() -> new AssertionError("No field " + prompt));
     }
 
     private void assertOpens(String handle, Runnable action) {

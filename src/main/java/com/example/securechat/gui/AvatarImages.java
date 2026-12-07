@@ -27,7 +27,7 @@ public final class AvatarImages {
     static final int SIZE = 128;
     /** Cover widths tried from the largest; the height is a third of the width. */
     private static final int[] COVER_WIDTHS = {960, 840, 720, 600, 480};
-    private static final String COVER_ERROR = "Không thể dùng ảnh này làm ảnh bìa";
+    static final String COVER_ERROR = "Không thể dùng ảnh này làm ảnh bìa";
     private final ChatClient client;
     private final MediaCache cache;
     private final List<Runnable> loadListeners = new ArrayList<>();

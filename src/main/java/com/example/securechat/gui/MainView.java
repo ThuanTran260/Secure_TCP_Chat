@@ -58,7 +58,7 @@ public final class MainView extends BorderPane {
     private final String meKey;
     private AddFriendDialog addFriend;
     private final Map<String, GroupInfoDialog> groupInfos = new HashMap<>();
-    private final Map<String, ProfileWindow> profileWindows = new HashMap<>();
+    final Map<String, ProfileWindow> profileWindows = new HashMap<>();
     /** Owns the large-photo windows of the profile pages, so switching conversation leaves them open. */
     private MediaBubbles profileMedia;
     /** The other user of the open DM; null for a group or when nothing is open. */
