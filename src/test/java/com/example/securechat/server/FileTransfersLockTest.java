@@ -35,6 +35,8 @@ class FileTransfersLockTest extends ServerFeatureTestSupport {
     }
 
     @Test void uploadIsNotKeptForASessionRemovedDuringTheAccessCheck() throws Exception {
+        // Friends, so the access check passes and the start reaches the registration check under the lock.
+        server.friends().makeFriends("an", "binh");
         loginReady("an");
         ClientSession session = server.registry().sessionOf("an").orElseThrow();
         String fileId = UUID.randomUUID().toString();
