@@ -125,7 +125,7 @@ class ProfileStoreTest {
         assertEquals("1900-01-01", ProfileStore.normalizeBirthDate("1900-01-01", today));
         assertEquals("2026-12-07", ProfileStore.normalizeBirthDate("2026-12-07", today));
         assertEquals("", ProfileStore.normalizeBirthDate("", today));
-        for (String bad : new String[] {"1899-12-31", "2026-12-08", "2004-02-30", "17/05/2004", "+12004-05-17", null}) {
+        for (String bad : new String[] {"1899-12-31", "2026-12-08", "2004-02-30", "17/05/2004", "+12004-05-17", "+02004-05-17", "+0000002004-05-17", null}) {
             assertThrows(IllegalArgumentException.class, () -> ProfileStore.normalizeBirthDate(bad, today), bad);
         }
     }

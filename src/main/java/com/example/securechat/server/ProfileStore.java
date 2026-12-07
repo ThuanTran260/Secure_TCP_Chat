@@ -110,6 +110,8 @@ public final class ProfileStore {
         } catch (DateTimeParseException e) {
             throw new IllegalArgumentException("Invalid birth date", e);
         }
+        // parse() also takes signed, zero-padded years such as +02004, which are not yyyy-MM-dd.
+        if (!value.equals(date.toString())) throw new IllegalArgumentException("Invalid birth date");
         if (date.isBefore(MIN_BIRTH_DATE) || date.isAfter(today)) {
             throw new IllegalArgumentException("Birth date out of range");
         }
