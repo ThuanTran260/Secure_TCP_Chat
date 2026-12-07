@@ -61,6 +61,13 @@ class ChatServerImageTest extends ServerFeatureTestSupport {
         assertRefused(ALBUM, Arrays.copyOf(TestPng.bytes(10, 10, 100), 20));
     }
 
+    @Test void topDownBitmapIsMeasuredByItsAbsoluteHeight() throws Exception {
+        assertAccepted(group, TestImages.bmp(2, -2));
+        assertRefused(group, TestImages.bmp(9000, -9000));
+        assertRefused(group, TestImages.bmp(2, Integer.MIN_VALUE));
+        assertRefused(group, TestImages.bmp(-2, 2));
+    }
+
     @Test void ordinaryImagesAndUnknownFormatsAreAccepted() throws Exception {
         assertAccepted(ALBUM, TestImages.real("png", 64, 48));
         assertAccepted(group, TestImages.real("jpg", 64, 48));

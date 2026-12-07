@@ -59,7 +59,10 @@ class ImageHeadersTest {
     @Test void readsGifAndBmp() throws Exception {
         assertEquals(size(65535, 300), read(TestImages.gif(65535, 300)));
         assertEquals(size(100000, 90000), read(TestImages.bmp(100000, 90000)));
-        assertEquals(size(10, -10), read(TestImages.bmp(10, -10)));
+        // A negative height marks a top-down bitmap; MIN_VALUE has no absolute value and stays negative.
+        assertEquals(size(10, 10), read(TestImages.bmp(10, -10)));
+        assertEquals(size(10, Integer.MIN_VALUE), read(TestImages.bmp(10, Integer.MIN_VALUE)));
+        assertEquals(size(-10, 10), read(TestImages.bmp(-10, 10)));
         assertEquals(size(40000, 30), read(TestImages.coreBmp(40000, 30)));
         assertEquals(size(7, 5), read(TestImages.real("gif", 7, 5)));
         assertEquals(size(7, 5), read(TestImages.real("bmp", 7, 5)));

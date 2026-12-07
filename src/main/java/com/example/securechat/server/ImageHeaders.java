@@ -99,7 +99,9 @@ final class ImageHeaders {
         }
         if (headerSize < BMP_MIN_INFO_HEADER) throw unreadable();
         ByteBuffer size = littleEndian(in, 8);
-        return new Size(size.getInt(), size.getInt());
+        int width = size.getInt();
+        // A negative height marks a top-down bitmap. Integer.MIN_VALUE stays negative and is refused.
+        return new Size(width, Math.abs(size.getInt()));
     }
 
     private static ByteBuffer littleEndian(DataInputStream in, int length) throws IOException {
