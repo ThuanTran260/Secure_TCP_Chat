@@ -2,6 +2,7 @@ package com.example.securechat.server;
 
 import com.example.securechat.testsupport.TestImages;
 import com.example.securechat.testsupport.TestPng;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -66,6 +67,50 @@ class ImageHeadersTest {
         assertEquals(size(40000, 30), read(TestImages.coreBmp(40000, 30)));
         assertEquals(size(7, 5), read(TestImages.real("gif", 7, 5)));
         assertEquals(size(7, 5), read(TestImages.real("bmp", 7, 5)));
+    }
+
+    @Test void countsEveryGifFrame() throws Exception {
+        assertEquals(frames(65), read(TestImages.animatedGif(1000, 800, 65)));
+        assertEquals(frames(1), read(TestImages.animatedGif(1000, 800, 1)));
+        assertEquals(frames(1), read(TestImages.animatedGif(1000, 800, 0)), "No frame counts as one");
+    }
+
+    @Test void gifExtensionsAndColourTablesBetweenFramesAreSkipped() throws Exception {
+        // Graphic control, a comment in two blocks and the looping application extension; the 0x2C bytes
+        // inside them are data, not frames.
+        byte[] control = {0x21, (byte) 0xF9, 4, 0, 0x2C, 0x2C, 0, 0};
+        byte[] comment = {0x21, (byte) 0xFE, 2, 0x2C, 0x2C, 1, 0x2C, 0};
+        byte[] loop = {0x21, (byte) 0xFF, 11, 'N', 'E', 'T', 'S', 'C', 'A', 'P', 'E', '2', '.', '0', 3, 1, 0x2C, 0, 0};
+        assertEquals(frames(3), read(concat(TestImages.gifScreen(1000, 800), loop, control, TestImages.gifFrame(true),
+                comment, control, TestImages.gifFrame(false), comment, TestImages.gifFrame(true), new byte[] {0x3B})));
+    }
+
+    @Test void emptyFirstApplicationBlockDoesNotEndTheExtension() throws Exception {
+        // JavaFX reads past this empty block, so the frames behind it are loaded by viewers.
+        byte[] odd = {0x21, (byte) 0xFF, 0, 1, 7, 0};
+        assertEquals(frames(2), read(concat(TestImages.gifScreen(1000, 800), TestImages.gifFrame(false), odd,
+                TestImages.gifFrame(false), new byte[] {0x3B})));
+    }
+
+    @Test void truncatedOrDamagedGifCountsTheFramesBeforeTheBreak() throws Exception {
+        byte[] two = concat(TestImages.gifScreen(1000, 800), TestImages.gifFrame(false), TestImages.gifFrame(false));
+        assertEquals(frames(2), read(two));
+        assertEquals(frames(2), read(Arrays.copyOf(two, two.length - 3)), "Cut inside the second frame");
+        assertEquals(frames(2), read(concat(two, new byte[] {0x21})));
+        assertEquals(frames(2), read(concat(two, new byte[] {0x21, (byte) 0xFE, 9, 1})));
+        assertEquals(frames(2), read(concat(two, new byte[] {0x7A}, TestImages.gifFrame(false))));
+        assertEquals(frames(2), read(concat(two, new byte[] {0x3B}, TestImages.gifFrame(false))));
+        assertEquals(frames(1), read(Arrays.copyOf(two, 10)), "Only the screen size is left");
+    }
+
+    private static Optional<ImageHeaders.Size> frames(int count) {
+        return Optional.of(new ImageHeaders.Size(1000, 800, count));
+    }
+
+    private static byte[] concat(byte[]... parts) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        for (byte[] part : parts) out.writeBytes(part);
+        return out.toByteArray();
     }
 
     @Test void unknownContentHasNoSize() throws Exception {

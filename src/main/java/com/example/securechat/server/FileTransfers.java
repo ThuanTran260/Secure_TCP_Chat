@@ -198,13 +198,13 @@ public final class FileTransfers {
     }
 
     /**
-     * Refuses an image declaring more than {@link #MAX_IMAGE_PIXELS} pixels, or none: every viewer's client
-     * decodes it in full. Other content passes, because those clients cannot decode it at all.
+     * Refuses an image declaring more than {@link #MAX_IMAGE_PIXELS} pixels over all its frames, or none: every
+     * viewer's client decodes it in full. Other content passes, because those clients cannot decode it at all.
      * Throws {@link IllegalStateException} to refuse.
      */
     private static void requireViewableSize(Path file) throws IOException {
         ImageHeaders.read(file).ifPresent(size -> {
-            if (size.width() < 1 || size.height() < 1 || (long) size.width() * size.height() > MAX_IMAGE_PIXELS) {
+            if (size.width() < 1 || size.height() < 1 || (long) size.width() * size.height() * size.frames() > MAX_IMAGE_PIXELS) {
                 throw new IllegalStateException("Image dimensions out of range");
             }
         });

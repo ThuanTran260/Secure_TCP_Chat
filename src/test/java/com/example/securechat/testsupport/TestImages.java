@@ -33,6 +33,35 @@ public final class TestImages {
                 .putShort((short) width).putShort((short) height).array();
     }
 
+    /** A complete GIF with {@code frames} one-pixel frames on a {@code width} x {@code height} screen. */
+    public static byte[] animatedGif(int width, int height, int frames) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.writeBytes(gifScreen(width, height));
+        for (int i = 0; i < frames; i++) out.writeBytes(gifFrame(false));
+        out.write(0x3B);
+        return out.toByteArray();
+    }
+
+    /** Signature, logical screen descriptor and a global table of two colours. */
+    public static byte[] gifScreen(int width, int height) {
+        return ByteBuffer.allocate(19).order(ByteOrder.LITTLE_ENDIAN)
+                .put("GIF89a".getBytes(StandardCharsets.US_ASCII))
+                .putShort((short) width).putShort((short) height)
+                .put((byte) 0x80).put((byte) 0).put((byte) 0)
+                // These bytes are image separators, so a walk that does not skip the table miscounts.
+                .put(new byte[] {0x2C, 0x2C, 0x2C, 0x2C, 0x2C, 0x2C}).array();
+    }
+
+    /** One decodable 1 x 1 frame, optionally with its own table of two colours. */
+    public static byte[] gifFrame(boolean localTable) {
+        ByteBuffer out = ByteBuffer.allocate(localTable ? 21 : 15).order(ByteOrder.LITTLE_ENDIAN);
+        out.put((byte) 0x2C).putShort((short) 0).putShort((short) 0).putShort((short) 1).putShort((short) 1)
+                .put((byte) (localTable ? 0x80 : 0));
+        if (localTable) out.put(new byte[] {0x2C, 0x2C, 0x2C, 0x2C, 0x2C, 0x2C});
+        out.put((byte) 2).put((byte) 2).put((byte) 0x44).put((byte) 0x01).put((byte) 0);
+        return out.array();
+    }
+
     /** A BMP with a 40-byte BITMAPINFOHEADER. */
     public static byte[] bmp(int width, int height) {
         return ByteBuffer.allocate(54).order(ByteOrder.LITTLE_ENDIAN)

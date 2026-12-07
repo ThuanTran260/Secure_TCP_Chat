@@ -68,6 +68,12 @@ class ChatServerImageTest extends ServerFeatureTestSupport {
         assertRefused(group, TestImages.bmp(-2, 2));
     }
 
+    @Test void everyFrameOfAnAnimatedGifCountsTowardsTheLimit() throws Exception {
+        assertAccepted(group, TestImages.animatedGif(1000, 1000, 64));
+        assertRefused(group, TestImages.animatedGif(1000, 1000, 65));
+        assertRefused(ALBUM, TestImages.animatedGif(1000, 1000, 65));
+    }
+
     @Test void ordinaryImagesAndUnknownFormatsAreAccepted() throws Exception {
         assertAccepted(ALBUM, TestImages.real("png", 64, 48));
         assertAccepted(group, TestImages.real("jpg", 64, 48));

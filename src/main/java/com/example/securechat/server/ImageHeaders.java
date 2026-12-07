@@ -14,10 +14,16 @@ import java.util.Optional;
 
 /**
  * Reads the size an image file declares in its header, for the formats viewers' clients can decode (PNG,
- * JPEG, GIF, BMP). Nothing is decoded, so a file claiming huge dimensions costs no memory here.
+ * JPEG, GIF, BMP), and how many frames a GIF holds. Nothing is decoded, so a file claiming huge dimensions
+ * costs no memory here.
  */
 final class ImageHeaders {
-    record Size(int width, int height) {}
+    /** {@code frames} is 1 for every format but an animated GIF. */
+    record Size(int width, int height, int frames) {
+        Size(int width, int height) {
+            this(width, height, 1);
+        }
+    }
 
     private static final byte[] PNG = {(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
     private static final byte[] JPEG = {(byte) 0xFF, (byte) 0xD8};
@@ -82,11 +88,53 @@ final class ImageHeaders {
         }
     }
 
-    /** The logical screen descriptor follows the signature. */
+    /** The logical screen descriptor follows the signature; viewers hold one such screen for every frame. */
     private static Size gif(DataInputStream in) throws IOException {
         in.skipNBytes(GIF89.length);
         ByteBuffer screen = littleEndian(in, 4);
-        return new Size(Short.toUnsignedInt(screen.getShort()), Short.toUnsignedInt(screen.getShort()));
+        int width = Short.toUnsignedInt(screen.getShort());
+        int height = Short.toUnsignedInt(screen.getShort());
+        return new Size(width, height, Math.max(1, gifFrames(in)));
+    }
+
+    /**
+     * Counts the image descriptors that follow the screen size. The count ends at the trailer, and also where
+     * the file is cut off or damaged, because viewers still get the frames before that point.
+     */
+    private static int gifFrames(DataInputStream in) throws IOException {
+        int frames = 0;
+        try {
+            int packed = in.readUnsignedByte();
+            in.skipNBytes(2); // background colour and aspect ratio
+            skipColourTable(in, packed);
+            while (true) {
+                int block = in.read();
+                if (block == 0x21) { // extension
+                    // The viewers' decoder takes the first block of an application extension even when it is
+                    // empty, so an empty one does not end the extension.
+                    if (in.readUnsignedByte() == 0xFF) in.skipNBytes(in.readUnsignedByte());
+                    skipSubBlocks(in);
+                } else if (block == 0x2C) { // image descriptor
+                    frames++;
+                    in.skipNBytes(8); // position and size
+                    skipColourTable(in, in.readUnsignedByte());
+                    in.skipNBytes(1); // LZW minimum code size
+                    skipSubBlocks(in);
+                } else {
+                    return frames; // trailer, end of file or a byte no decoder gets past
+                }
+            }
+        } catch (EOFException e) {
+            return frames;
+        }
+    }
+
+    private static void skipColourTable(DataInputStream in, int packed) throws IOException {
+        if ((packed & 0x80) != 0) in.skipNBytes(3 << ((packed & 7) + 1));
+    }
+
+    private static void skipSubBlocks(DataInputStream in) throws IOException {
+        for (int length = in.readUnsignedByte(); length != 0; length = in.readUnsignedByte()) in.skipNBytes(length);
     }
 
     /** The DIB header follows the 14-byte file header; its own size says how wide the size fields are. */
