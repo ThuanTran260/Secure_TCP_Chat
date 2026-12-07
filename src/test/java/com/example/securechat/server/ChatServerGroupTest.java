@@ -3,6 +3,7 @@ package com.example.securechat.server;
 import com.example.securechat.common.Protocol;
 import com.example.securechat.model.ChatMessage;
 import com.example.securechat.model.JsonCodec;
+import com.example.securechat.testsupport.LogCapture;
 import com.example.securechat.testsupport.RawTlsClient;
 import com.sun.nio.file.ExtendedOpenOption;
 import org.junit.jupiter.api.Test;
@@ -282,11 +283,15 @@ class ChatServerGroupTest extends ServerFeatureTestSupport {
         binh.send(ChatMessage.groupLeave(id));
         groupInfo(binh, id);
 
+        LogCapture logs = LogCapture.attach(ChatServer.LOG);
         try (var held = Files.newByteChannel(dataDir.resolve("files").resolve(file + ".json"),
                 Set.of(StandardOpenOption.READ, ExtendedOpenOption.NOSHARE_DELETE))) {
             an.send(ChatMessage.groupLeave(id));
             await(an, m -> "group_info".equals(m.getType()) && id.equals(m.getTo()) && m.getMembers().isEmpty());
+        } finally {
+            logs.detach();
         }
+        assertTrue(logs.contains(id), "The warning must say which group's files stayed: " + logs.messages());
 
         assertTrue(server.groups().find(id).isEmpty());
         assertTrue(server.files().meta(file).isPresent());

@@ -124,7 +124,7 @@ Trên màn hình đăng nhập của giao diện, chọn **Chưa có tài khoả
 
 ## 9. Kiểm thử
 
-Chạy toàn bộ **576 test** tự động (đếm từ `target/surefire-reports` sau `mvn -q test` trên nhánh `feat/zalo-social`; dùng `mvn -q clean test` để xóa báo cáo cũ trước khi đếm), gồm test hội thoại, media, client, 11 tiêu chí đầu-cuối, tính năng bạn bè/hồ sơ và nhóm:
+Chạy toàn bộ **577 test** tự động (đếm từ `target/surefire-reports` sau `mvn -q test` trên nhánh `feat/zalo-social`; dùng `mvn -q clean test` để xóa báo cáo cũ trước khi đếm), gồm test hội thoại, media, client, 11 tiêu chí đầu-cuối, tính năng bạn bè/hồ sơ và nhóm:
 
 ```powershell
 mvn -q test
@@ -263,7 +263,7 @@ Phân công agent và các quyết định tích hợp nằm tại [`docs/agent-
 
 **Kiểm thử**
 
-- `mvn -q test` trên nhánh này: **576 test, 0 failure** (đếm từ `target/surefire-reports`), khớp với con số ở mục 9.
+- `mvn -q test` trên nhánh này: **577 test, 0 failure** (đếm từ `target/surefire-reports`), khớp với con số ở mục 9.
 - Test mới cho tính năng này: `ChatServerFriendTest`, `ChatServerProfileTest`, `ChatClientExtTest`, `ChatStateTest`, `AvatarImagesTest`.
 - Chưa kiểm tra bằng tay: các thao tác GUI của kết bạn, hủy kết bạn, đăng xuất, tìm kiếm và hồ sơ. Trạng thái nằm tại [`docs/acceptance-zalo.md`](docs/acceptance-zalo.md) (**Chờ kiểm tra thủ công**).
 
@@ -274,8 +274,7 @@ Phân công agent và các quyết định tích hợp nằm tại [`docs/agent-
 - Người tạo nhóm là chủ nhóm. Thành viên xếp theo thứ tự vào nhóm: người tạo đứng đầu, rồi người được mời theo thứ tự client gửi lên (GUI **Tạo nhóm** gửi theo thứ tự bảng chữ cái của username, không theo thứ tự bấm chọn), người thêm sau được nối vào cuối. Thứ tự này quyết định chủ nhóm kế tiếp.
 - Chủ nhóm rời nhóm thì thành viên đầu tiên còn lại theo thứ tự vào nhóm thành chủ nhóm. Khi thành viên cuối cùng rời đi, nhóm bị xóa.
 - Nhóm bị xóa thì các file của nhóm trong `data/files/` cũng bị xóa; nếu xóa file lỗi, server chỉ ghi log và việc rời nhóm vẫn thành công.
-- `groups.json` cũ không có trường `owner` vẫn đọc được: thành viên đầu tiên được coi là chủ nhóm.
-- Nhóm do `main` lưu (không có `owner`) lấy thành viên đầu tiên trong dữ liệu làm chủ nhóm; `main` lưu thành viên theo bảng chữ cái, nên đó là người đứng đầu bảng chữ cái, không phải người tạo.
+- `groups.json` cũ không có trường `owner` vẫn đọc được: thành viên đầu tiên trong dữ liệu được coi là chủ nhóm. Với dữ liệu do `main` lưu, đó là người đứng đầu bảng chữ cái (`main` lưu thành viên theo bảng chữ cái), không phải người tạo.
 
 **Quyền và thông báo**
 

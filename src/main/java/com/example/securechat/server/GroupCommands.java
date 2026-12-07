@@ -21,7 +21,8 @@ import java.util.function.Predicate;
  * changes in the same order. The lock is never the {@link GroupStore} monitor: {@code ChatServer.publish}
  * takes the history lock and then reads the store, so holding the store monitor while publishing would
  * deadlock. Lock order is this lock, then history, then groups, and this lock, then the friends monitor,
- * and this lock, then the file store's monitor (the file store takes no other lock); never acquire this lock while holding the friends, history or groups monitor.
+ * and this lock, then the file store's monitor (the file store takes no other lock); never acquire
+ * this lock while holding the friends, history or groups monitor.
  */
 final class GroupCommands {
 
@@ -249,7 +250,7 @@ final class GroupCommands {
         try {
             server.files().deleteConversation(groupId);
         } catch (IOException e) {
-            LOG.warning("Group files not removed: " + e.getClass().getSimpleName());
+            LOG.warning("Files of deleted " + groupId + " not removed: " + e.getClass().getSimpleName());
         }
     }
 
