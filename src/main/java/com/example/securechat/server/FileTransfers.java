@@ -35,6 +35,11 @@ public final class FileTransfers {
     private final ChatServer server;
     private final Map<Integer, FileStore.Upload> uploads = new ConcurrentHashMap<>();
     private final Set<String> downloads = ConcurrentHashMap.newKeySet();
+    /**
+     * Per session, the fileId of the upload last refused or aborted. The client streams without waiting for an
+     * answer, so the rest of that stream is ignored instead of drawing one error per line.
+     */
+    private final Map<Integer, String> rejected = new ConcurrentHashMap<>();
     private final ExecutorService senders;
     private boolean stopped;
 
@@ -54,50 +59,51 @@ public final class FileTransfers {
      */
     public void onStart(ClientSession session, ChatMessage message) {
         String to = message.getTo() == null ? ConversationIds.LOBBY : message.getTo();
-        if (uploads.containsKey(session.id())) { error(session, "FILE_INVALID", message, to); return; }
+        if (uploads.containsKey(session.id())) { reject(session, "FILE_INVALID", message, to); return; }
         boolean avatar = ConversationIds.isAvatar(to);
         if (avatar) {
             // Avatars are public to read but only their owner may write; this is the only upload path
             // that treats an avatar conversation as known, so it cannot leak into DMs or groups.
-            if (!ConversationIds.avatarOwner(to).equals(session.username())) { error(session, "NOT_MEMBER", message, to); return; }
-            if (!AVATAR_KIND.equals(message.getKind())) { error(session, "FILE_INVALID", message, to); return; }
+            if (!ConversationIds.avatarOwner(to).equals(session.username())) { reject(session, "NOT_MEMBER", message, to); return; }
+            if (!AVATAR_KIND.equals(message.getKind())) { reject(session, "FILE_INVALID", message, to); return; }
             if (message.getSize() != null && message.getSize() > MAX_AVATAR_BYTES) {
-                error(session, "AVATAR_TOO_LARGE", message, to); return;
+                reject(session, "AVATAR_TOO_LARGE", message, to); return;
             }
         } else {
             // Uploading into a direct conversation counts as sending, so it needs friendship too.
             String acl = server.sendError(session.username(), to);
-            if (acl != null) { error(session, acl, message, to); return; }
+            if (acl != null) { reject(session, acl, message, to); return; }
             if (message.getSize() != null && message.getSize() > Protocol.MAX_FILE_BYTES) {
-                error(session, "FILE_TOO_LARGE", message, to); return;
+                reject(session, "FILE_TOO_LARGE", message, to); return;
             }
         }
         if (!ConversationIds.isValidFileId(message.getFileId()) || message.getSize() == null
                 || message.getSize() <= 0 || !(avatar || KINDS.contains(message.getKind() == null ? "" : message.getKind()))
                 || message.getFileName() == null || message.getMime() == null || message.getMime().length() > 128) {
-            error(session, "FILE_INVALID", message, to); return;
+            reject(session, "FILE_INVALID", message, to); return;
         }
         FileStore.FileMeta meta = new FileStore.FileMeta(message.getFileId(), to, session.username(),
                 FileStore.sanitizeName(message.getFileName()), message.getMime(), message.getSize(), message.getKind());
         // Reject metadata whose server enrichment would make the final attachment announcement invalid.
         ChatMessage announced = attachment(session, meta);
         announced.setHistory(true);
-        if (!Protocol.fitsLine(JsonCodec.encode(announced))) { error(session, "FILE_INVALID", message, to); return; }
+        if (!Protocol.fitsLine(JsonCodec.encode(announced))) { reject(session, "FILE_INVALID", message, to); return; }
         try {
             synchronized (this) {
                 // Checked together with the insert, so sessionClosed cannot run in between and leak the upload.
                 if (stopped || server.registry().sessionOf(session.username()).filter(s -> s.id() == session.id()).isEmpty()) return;
                 FileStore.Upload upload = server.files().begin(meta);
-                if (uploads.putIfAbsent(session.id(), upload) == null) return;
+                if (uploads.putIfAbsent(session.id(), upload) == null) { rejected.remove(session.id()); return; }
                 upload.abort();
             }
         } catch (IllegalArgumentException | IOException e) {
             // Reported below, like a duplicate start.
         }
-        error(session, "FILE_INVALID", message, to);
+        reject(session, "FILE_INVALID", message, to);
     }
 
     public void onChunk(ClientSession session, ChatMessage message) {
+        if (isRejected(session, message)) return;
         FileStore.Upload upload = uploads.get(session.id());
         try {
             if (upload == null || !upload.metadata().fileId().equals(message.getFileId())
@@ -106,11 +112,14 @@ public final class FileTransfers {
             upload.write(message.getIndex(), decoded);
         } catch (IllegalArgumentException | IllegalStateException | IOException e) {
             abort(session.id());
+            if (upload != null) ignoreRestOf(session, upload.metadata().fileId());
             error(session, "FILE_INVALID", message, upload == null ? null : upload.metadata().conversationId());
         }
     }
 
     public void onEnd(ClientSession session, ChatMessage message) {
+        // The end of a rejected stream: nothing more is coming, so forget it.
+        if (isRejected(session, message)) { rejected.remove(session.id()); return; }
         FileStore.Upload upload = uploads.get(session.id());
         try {
             if (upload == null || !upload.metadata().fileId().equals(message.getFileId())) throw new IllegalStateException();
@@ -137,6 +146,10 @@ public final class FileTransfers {
             ChatServer.LOG.info("[INFO] File " + meta.fileId() + " uploaded by client " + session.id() + " (" + meta.size() + " bytes)");
         } catch (IllegalArgumentException | IllegalStateException | IOException e) {
             abort(session.id());
+            // An end naming another file cuts off an upload whose own chunks may still be on the way.
+            if (upload != null && !upload.metadata().fileId().equals(message.getFileId())) {
+                ignoreRestOf(session, upload.metadata().fileId());
+            }
             error(session, "FILE_INVALID", message, upload == null ? null : upload.metadata().conversationId());
         }
     }
@@ -213,6 +226,29 @@ public final class FileTransfers {
         return result;
     }
 
+    /** Refuses a {@code file_start}: one error now, silence for the chunks and end that follow it. */
+    private void reject(ClientSession session, String code, ChatMessage request, String to) {
+        String fileId = request.getFileId();
+        FileStore.Upload active = uploads.get(session.id());
+        // A repeated start of the running upload must not silence that upload.
+        if (fileId != null && (active == null || !active.metadata().fileId().equals(fileId))) ignoreRestOf(session, fileId);
+        error(session, code, request, to);
+    }
+
+    /** Call before sending the error: a full queue drops the session, which then clears the entry. */
+    private void ignoreRestOf(ClientSession session, String fileId) {
+        rejected.put(session.id(), fileId);
+        // Another thread may have removed the session already; sessionClosed would not run again for it.
+        if (server.registry().sessionOf(session.username()).filter(s -> s.id() == session.id()).isEmpty()) {
+            rejected.remove(session.id());
+        }
+    }
+
+    private boolean isRejected(ClientSession session, ChatMessage message) {
+        String fileId = rejected.get(session.id());
+        return fileId != null && fileId.equals(message.getFileId());
+    }
+
     private void error(ClientSession session, String code, ChatMessage request, String to) {
         ChatMessage reply = ChatMessage.error(code, request.getFileId(), to);
         String line = JsonCodec.encode(reply);
@@ -231,7 +267,10 @@ public final class FileTransfers {
         if (upload != null) upload.abort();
     }
 
-    public synchronized void sessionClosed(int sessionId) { abort(sessionId); }
+    public synchronized void sessionClosed(int sessionId) {
+        abort(sessionId);
+        rejected.remove(sessionId);
+    }
 
     public void shutdown() {
         synchronized (this) {

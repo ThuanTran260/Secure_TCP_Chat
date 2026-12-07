@@ -202,6 +202,37 @@ class ChatServerFileTest extends ServerFeatureTestSupport {
         assertNoParts();
     }
 
+    @Test void rejectedUploadGetsOneError() throws Exception {
+        RawTlsClient an = loginReady("an");
+        String id = UUID.randomUUID().toString();
+        // an and binh are not friends, so the start is refused while the client is already streaming.
+        an.send(ChatMessage.fileStart(id, "dm:an:binh", "data.bin", "application/octet-stream",
+                50L * Protocol.FILE_CHUNK_BYTES, "file"));
+        for (int i = 0; i < 50; i++) sendChunk(an, id, i, bytes(Protocol.FILE_CHUNK_BYTES));
+        an.send(ChatMessage.fileEnd(id));
+        assertEquals(id, error(an, "NOT_FRIENDS").getFileId());
+        assertNoErrorBeforeHistoryReply(an);
+        // file_end closed the rejected stream, so the id is unknown again.
+        an.send(ChatMessage.fileEnd(id));
+        assertEquals(id, error(an, "FILE_INVALID").getFileId());
+        assertNoParts();
+    }
+
+    @Test void abortedUploadGetsOneError() throws Exception {
+        RawTlsClient an = loginReady("an");
+        String id = UUID.randomUUID().toString();
+        an.send(ChatMessage.fileStart(id, "lobby", "order.bin", "application/octet-stream",
+                21L * Protocol.FILE_CHUNK_BYTES, "file"));
+        sendChunk(an, id, 1, bytes(Protocol.FILE_CHUNK_BYTES));
+        assertEquals(id, error(an, "FILE_INVALID").getFileId());
+        for (int i = 0; i < 20; i++) sendChunk(an, id, i, bytes(Protocol.FILE_CHUNK_BYTES));
+        an.send(ChatMessage.fileEnd(id));
+        assertNoErrorBeforeHistoryReply(an);
+        assertNoParts();
+        String valid = upload(an, "lobby", bytes(10));
+        assertEquals(valid, fileMessage(an, valid).getFileId());
+    }
+
     @Test void downloadDoesNotStarveChat() throws Exception {
         restartServer(16);
         RawTlsClient an = loginReady("an"), binh = connectSlow();
@@ -254,6 +285,13 @@ class ChatServerFileTest extends ServerFeatureTestSupport {
     }
 
     private record DownloadWithChat(byte[] bytes, int chatCount, boolean chatBeforeEnd) { }
+
+    /** Replies keep request order, so any error for the earlier lines would arrive before the history reply. */
+    private void assertNoErrorBeforeHistoryReply(RawTlsClient client) throws Exception {
+        client.send(ChatMessage.historyRequest("lobby"));
+        ChatMessage next = await(client, m -> "error".equals(m.getType()) || "history_end".equals(m.getType()));
+        assertEquals("history_end", next.getType(), "Unexpected extra error: " + next.getContent());
+    }
 
     private String upload(RawTlsClient client, String conversation, byte[] data) throws Exception {
         String id = UUID.randomUUID().toString();
