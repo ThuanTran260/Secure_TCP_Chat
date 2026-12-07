@@ -63,6 +63,7 @@ public final class MainView extends BorderPane {
     private final Set<String> responding = new HashSet<>();
     private final Map<ChatMessage, Node> bubbles = new IdentityHashMap<>();
     private final Map<String, String> pendingUploads = new LinkedHashMap<>();
+    private final ErrorPopups errorPopups = new ErrorPopups();
     private final MediaCache cache;
     private final Timeline recordTimer;
     private MediaBubbles media;
@@ -398,8 +399,11 @@ public final class MainView extends BorderPane {
     void run(Work action) { commands.execute(() -> { try { action.run(); } catch (Exception failure) { Platform.runLater(() -> { if (!disposed) showError(failure); }); } }); }
     private void showError(Throwable error) {
         while (error.getCause() != null && (error instanceof java.util.concurrent.CompletionException || error instanceof java.util.concurrent.ExecutionException)) error = error.getCause();
+        String text = error.getMessage() == null ? "Vui lòng thử lại" : error.getMessage();
+        if (!errorPopups.tryOpen(text)) return;
         Alert alert = new Alert(Alert.AlertType.ERROR); if (getScene() != null) alert.initOwner(getScene().getWindow());
-        alert.setTitle("Secure Chat"); alert.setHeaderText("Không thể hoàn tất thao tác"); alert.setContentText(error.getMessage() == null ? "Vui lòng thử lại" : error.getMessage()); alert.show();
+        alert.setOnHidden(event -> errorPopups.closed(text));
+        alert.setTitle("Secure Chat"); alert.setHeaderText("Không thể hoàn tất thao tác"); alert.setContentText(text); alert.show();
     }
     private static String errorText(String code) {
         if (code == null) return "Thao tác không thành công";
