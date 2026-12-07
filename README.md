@@ -124,7 +124,7 @@ Trên màn hình đăng nhập của giao diện, chọn **Chưa có tài khoả
 
 ## 9. Kiểm thử
 
-Chạy toàn bộ **395 test** tự động (đếm từ `target/surefire-reports` sau `mvn -q test` trên nhánh `feat/zalo-social`; dùng `mvn -q clean test` để xóa báo cáo cũ trước khi đếm), gồm test hội thoại, media, client, 11 tiêu chí đầu-cuối, tính năng bạn bè/hồ sơ và nhóm:
+Chạy toàn bộ **425 test** tự động (đếm từ `target/surefire-reports` sau `mvn -q test` trên nhánh `feat/zalo-social`; dùng `mvn -q clean test` để xóa báo cáo cũ trước khi đếm), gồm test hội thoại, media, client, 11 tiêu chí đầu-cuối, tính năng bạn bè/hồ sơ và nhóm:
 
 ```powershell
 mvn -q test
@@ -162,6 +162,7 @@ java -cp target/secure-tcp-chat.jar com.example.securechat.gui.GuiLauncher
 Nhập **Máy chủ**, **Cổng**, đường dẫn **Chứng chỉ server**, **Tên đăng nhập** và **Mật khẩu**. Mặc định kết nối `localhost:5000` và tin `certificates/client/server.crt`. Các tài khoản demo ở mục 6. Có thể đồng thời dùng GUI và client console.
 
 - Cột trái có người dùng (chat riêng) và nhóm; GUI không còn **Phòng chung**. Chọn một người để chat riêng; nút **+** cạnh tên mình mở hộp **Tạo nhóm**. Khi chưa chọn hội thoại, khung chat hiện `Chọn một cuộc trò chuyện để bắt đầu`. Trong một nhóm, nút **ⓘ** ở đầu khung chat (tooltip **Thông tin nhóm**) mở cửa sổ thông tin nhóm.
+- Nút **Đăng xuất** nằm ở cuối cột trái (dưới danh sách hội thoại); sau khi xác nhận, cửa sổ quay về màn hình đăng nhập. Chuột phải một chat riêng trong cột trái để chọn **Hủy kết bạn** (chi tiết ở phần bạn bè bên dưới).
 - Chọn hội thoại để nạp tối đa 50 tin gần nhất từ server, kể cả tin gửi khi mình offline. Tin mới có số chưa đọc; chấm xanh/xám thể hiện online/offline.
 - Nhập tin rồi Enter hoặc **Gửi**. Nút **😊** chèn emoji tại vị trí con trỏ.
 - Nút đính kèm **+** cạnh ô nhập chọn **Ảnh**, **Video** hoặc **File**. File tối đa **25 MB**, không gửi file rỗng. Bấm ảnh để xem lớn. Mọi bong bóng đính kèm (ảnh, video, âm thanh, file) đều có nút **Lưu về máy** để lưu bản gốc, kể cả khi đang tải hoặc tải lỗi; khi lưu, trạng thái hiện **Đang lưu…** rồi **Đã lưu: tên file**, hoặc **Không lưu được tệp này** nếu lỗi (tệp cũ ở nơi lưu được giữ nguyên).
@@ -206,7 +207,7 @@ Phân công agent và các quyết định tích hợp nằm tại [`docs/agent-
 - Không đổi: trạng thái online vẫn gửi cho tất cả; luật file theo từng hội thoại (dung lượng, loại file, nhóm, DM).
 - GUI không còn **Phòng chung**. Kênh lobby vẫn nằm trên server cho client console `ClientMain` và TC01–TC06 (mục 9); GUI không hiển thị và không gửi tin vào kênh này.
 - Lịch sử DM cũ vẫn nằm trên server và chỉ hiện lại trong ứng dụng khi hai người đã là bạn bè (người lạ không thấy DM trong danh sách hội thoại). Không có bước chuyển DM cũ thành quan hệ bạn bè.
-- `ServerMain` kết bạn sẵn `an`, `binh`, `chi` với nhau mỗi lần khởi động server (chỉ các tài khoản đã tồn tại; chạy lại không gây thay đổi thêm). Tài khoản mới đăng ký bắt đầu chưa có bạn. Để thử DM với tài khoản chưa là bạn: tìm `@<username>` (hoặc tên hiển thị), bấm **Kết bạn**; bên kia bấm **Đồng ý** trong mục **Lời mời kết bạn** (mục này hiển thị in hoa).
+- `ServerMain` kết bạn sẵn `an`, `binh`, `chi` với nhau **một lần** cho mỗi thư mục dữ liệu `data/`: lần khởi động đầu tiên (khi chưa có file `data/friends-seeded`) chỉ kết bạn các tài khoản đã tồn tại, rồi tạo file đánh dấu đó. Các lần khởi động sau không kết bạn lại, nên hủy kết bạn với tài khoản mẫu vẫn giữ nguyên sau khi khởi động lại server. Muốn kết bạn mẫu lại: xóa `data/friends-seeded` rồi khởi động lại server. Tài khoản mới đăng ký bắt đầu chưa có bạn. Để thử DM với tài khoản chưa là bạn: tìm `@<username>` (hoặc tên hiển thị), bấm **Kết bạn**; bên kia bấm **Đồng ý** trong mục **Lời mời kết bạn** (mục này hiển thị in hoa).
 
 **Tìm kiếm** (nút **Thêm bạn**, ô **Tìm theo ID hoặc tên**)
 
@@ -218,7 +219,13 @@ Phân công agent và các quyết định tích hợp nằm tại [`docs/agent-
 
 - Trạng thái của từng cặp: chưa có quan hệ (**Kết bạn**), đã gửi lời mời (**Đã gửi lời mời**), có lời mời đến (**Đồng ý** / **Từ chối**), hoặc **Bạn bè**.
 - Hai bên cùng gửi lời mời cho nhau thì tự động thành bạn bè. Gửi lại lời mời đang chờ không gây thay đổi gì.
-- Chưa có: hủy lời mời, hủy kết bạn, chặn, gợi ý bạn bè.
+- Chưa có: hủy lời mời, chặn, gợi ý bạn bè.
+
+**Hủy kết bạn**
+
+- Chuột phải một chat riêng trong cột trái, chọn **Hủy kết bạn**, rồi xác nhận `Bạn có chắc muốn hủy kết bạn với {tên}?`. DM biến mất ở cả hai bên; nếu đang mở, khung chat quay về `Chọn một cuộc trò chuyện để bắt đầu`.
+- Sau đó DM không gửi được nữa (server trả `NOT_FRIENDS`). Lịch sử DM vẫn nằm trên server và hiện lại khi hai người kết bạn lần nữa. Nhóm không thay đổi; hai bên đều có thể gửi lời mời mới.
+- Hủy kết bạn không hủy lời mời đang chờ.
 
 **Hồ sơ** (**Hồ sơ của tôi**)
 
@@ -232,12 +239,13 @@ Phân công agent và các quyết định tích hợp nằm tại [`docs/agent-
 - Mỗi quan hệ và mỗi hồ sơ gửi trong một dòng riêng (`friend`, `profile`), nên dòng không vượt 4096 byte dù có nhiều bạn.
 - Khi đăng nhập, server gửi hồ sơ của chính mình, rồi một dòng `friend` cho mỗi quan hệ, sau đó `friend_list_end`, cuối cùng là một dòng `profile` cho mỗi người khác đã đổi tên hiển thị hoặc ảnh đại diện (người còn hồ sơ mặc định không được gửi).
 - Khi `profile_update` thành công, dòng `profile` được gửi tới mọi người đang online (người gửi nhận đúng một lần), không chỉ bạn bè.
+- Client gửi `friend_remove` với `to` là username để hủy kết bạn. Server trả `USER_NOT_FOUND` (không có tài khoản), `INVALID_QUERY` (tự hủy chính mình) hoặc `NOT_FRIENDS` (chưa là bạn); nếu thành công, cả hai bên nhận dòng `friend` với quan hệ `none`.
 
 **Kiểm thử**
 
-- `mvn -q test` trên nhánh này: **395 test, 0 failure** (đếm từ `target/surefire-reports`), khớp với con số ở mục 9.
+- `mvn -q test` trên nhánh này: **425 test, 0 failure** (đếm từ `target/surefire-reports`), khớp với con số ở mục 9.
 - Test mới cho tính năng này: `ChatServerFriendTest`, `ChatServerProfileTest`, `ChatClientExtTest`, `ChatStateTest`, `AvatarImagesTest`.
-- Chưa kiểm tra bằng tay: các thao tác GUI của kết bạn, tìm kiếm và hồ sơ. Trạng thái nằm tại [`docs/acceptance-zalo.md`](docs/acceptance-zalo.md) (**Chờ kiểm tra thủ công**).
+- Chưa kiểm tra bằng tay: các thao tác GUI của kết bạn, hủy kết bạn, đăng xuất, tìm kiếm và hồ sơ. Trạng thái nằm tại [`docs/acceptance-zalo.md`](docs/acceptance-zalo.md) (**Chờ kiểm tra thủ công**).
 
 ### Nhóm và thông tin nhóm (thử nghiệm trên `feat/zalo-social`)
 
@@ -269,7 +277,7 @@ Phân công agent và các quyết định tích hợp nằm tại [`docs/agent-
 - Client gửi: `group_add`, `group_remove`, `group_leave`, `group_rename`, `file_list_request`.
 - Server gửi: `group_info` (nay có trường `owner`) cho thành viên hiện tại và cho người vừa bị xóa hoặc rời nhóm; `group_notice` cho thông báo; danh sách file là một dòng `file_info` cho mỗi file, kết thúc bằng `file_list_end`.
 
-**Ngoài phạm vi:** xóa nhóm khi là chủ nhóm, ảnh đại diện nhóm, tắt thông báo, ghim, link mời, nhiều quản trị viên (chỉ có một chủ nhóm), cửa sổ thông tin cho chat riêng, gỡ kênh lobby khỏi server, hủy kết bạn và chặn.
+**Ngoài phạm vi:** xóa nhóm khi là chủ nhóm, ảnh đại diện nhóm, tắt thông báo, ghim, link mời, nhiều quản trị viên (chỉ có một chủ nhóm), cửa sổ thông tin cho chat riêng, gỡ kênh lobby khỏi server và chặn.
 
 **Kiểm thử:** test chính gồm `ChatServerGroupTest`, `GroupInfoDialogTest`, `GroupStoreTest`, `ChatServerFileTest`, `FileStoreTest`, `ChatStateTest`.
 
