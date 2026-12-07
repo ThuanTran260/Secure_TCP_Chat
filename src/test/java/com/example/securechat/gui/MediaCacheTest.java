@@ -104,6 +104,38 @@ class MediaCacheTest {
         } finally { callers.shutdownNow(); server.stop(); }
     }
 
+    /** The server sends 4 files at once and holds 32 more; a large album asks for far more than that. */
+    @Test void everyPhotoOfALargeAlbumArrivesWhenAllAreRequestedAtOnce() throws Exception {
+        ChatServer server = new ChatServer(serverContext, TestUsers.store(), 0,
+                new ServerOptions(Duration.ofSeconds(10), 256, LoginThrottle.defaults(), temporary.resolve("data")));
+        int port = server.start();
+        try (ChatClient client = new ChatClient(clientContext)) {
+            client.connect("localhost", port, Protocol.CONNECT_TIMEOUT_MS);
+            assertTrue(Boolean.TRUE.equals(client.login("an", "An@12345".toCharArray()).getSuccess()));
+            BlockingQueue<ChatMessage> inbox = new LinkedBlockingQueue<>();
+            client.startReceiving(inbox::add, error -> { });
+            byte[] source = new byte[3 * 1024 * 1024]; new Random(11).nextBytes(source);
+            Path photo = temporary.resolve("photo.png"); Files.write(photo, source);
+            List<String> fileIds = new ArrayList<>();
+            for (int i = 0; i < 50; i++) {
+                String fileId = client.uploadAlbumPhoto(photo, null);
+                awaitAnnouncement(inbox, fileId);
+                fileIds.add(fileId);
+            }
+
+            MediaCache cache = new MediaCache(temporary.resolve("cache"));
+            List<CompletableFuture<Path>> requested = fileIds.stream()
+                    .map(fileId -> cache.get(client, fileId, "photo.png")).toList();
+
+            List<String> failures = new ArrayList<>();
+            for (CompletableFuture<Path> download : requested) {
+                try { assertEquals(source.length, Files.size(download.get(60, TimeUnit.SECONDS))); }
+                catch (ExecutionException e) { failures.add(e.getCause().getMessage()); }
+            }
+            assertEquals(List.of(), failures, failures.size() + " of " + requested.size() + " downloads failed");
+        } finally { server.stop(); }
+    }
+
     private static void awaitAnnouncement(BlockingQueue<ChatMessage> inbox, String fileId) throws InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
         while (System.nanoTime() < deadline) {
