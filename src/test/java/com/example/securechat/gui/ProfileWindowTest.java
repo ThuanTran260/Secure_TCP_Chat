@@ -139,6 +139,34 @@ class ProfileWindowTest {
         assertEquals(0, fx(() -> showing(TITLE).size()));
     }
 
+    @Test void openingAShownProfileAgainFetchesItsNewPhotos() throws Exception {
+        runFx(() -> view.openProfile("binh"));
+        deliver("profile_info");
+        deliver("file_list_end");
+        Path picture = dir.resolve("dalat.png");
+        ImageIO.write(new BufferedImage(8, 8, BufferedImage.TYPE_INT_RGB), "png", picture.toFile());
+        binh.client.uploadAlbumPhoto(picture, "Chiều Đà Lạt");
+        binh.awaitType("message");
+
+        runFx(() -> view.openProfile("binh"));
+        deliver("profile_info");
+        deliver("file_info");
+        deliver("file_list_end");
+
+        assertTrue(profileTexts().contains("Chiều Đà Lạt"), profileTexts().toString());
+        an.assertNoMessage(m -> "profile_info".equals(m.getType()) || "file_list_end".equals(m.getType()));
+    }
+
+    @Test void openingAShownStrangerProfileAgainAsksOnlyForTheProfile() throws Exception {
+        runFx(() -> view.openProfile("chi"));
+        deliver("profile_info");
+
+        runFx(() -> view.openProfile("chi"));
+
+        deliver("profile_info");
+        an.assertNoMessage(m -> "file_list_end".equals(m.getType()) || "error".equals(m.getType()));
+    }
+
     @Test void closedWindowStopsFollowingTheStateAndCanBeOpenedAgain() throws Exception {
         runFx(() -> view.openProfile("binh"));
         deliver("profile_info");

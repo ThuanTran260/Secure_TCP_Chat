@@ -102,10 +102,13 @@ public final class ProfileWindow {
         avatars.addLoadListener(() -> { if (stage.isShowing()) render(); });
     }
 
-    /** Opens the window, or brings it to the front when it is already open. */
+    /** Opens the window; one that is already open is brought to the front and fetched again. */
     public void show() {
         if (stage.isShowing()) {
             stage.setIconified(false); stage.toFront(); stage.requestFocus();
+            requestProfile();
+            albumRequested = false;
+            render(); // asks for the album again when its photos are mine to see
             return;
         }
         shownModel = null; shownAvatar = null; shownCover = null; shownPhotos = null; albumRequested = false;
