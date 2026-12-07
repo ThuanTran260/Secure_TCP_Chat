@@ -2,6 +2,7 @@ package com.example.securechat.gui;
 
 import com.example.securechat.model.ChatMessage;
 import com.example.securechat.testsupport.ChatPeers;
+import com.example.securechat.testsupport.TestFiles;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.RandomAccessFile;
@@ -75,12 +76,13 @@ class ProfileWindowTest {
         });
     }
 
-    @AfterEach void close() {
+    @AfterEach void close() throws Exception {
         runFx(() -> {
             view.dispose();
             List.copyOf(Window.getWindows()).forEach(Window::hide);
         });
         env.close();
+        TestFiles.deleteWhenReleased(dir.resolve("securechat-cache")); // pictures may still be decoding
     }
 
     @Test void friendProfileTurnsIntoTheStrangerViewAfterUnfriend() throws Exception {
@@ -370,9 +372,6 @@ class ProfileWindowTest {
         runFx(() -> showing(TITLE).get(0).hide());
         runFx(() -> view.openProfile("binh"));
         assertFalse(profileTexts().contains("Xem thêm"), profileTexts().toString());
-        // A file stays open while its picture decodes, and the temporary directory must be deletable.
-        waitFor(() -> fx(() -> thumbnails().size() == 30 && thumbnails().stream().flatMap(tile -> nodes(tile).stream())
-                .filter(ImageView.class::isInstance).allMatch(view -> ((ImageView) view).getImage().getProgress() >= 1)), 8_000);
     }
 
     @Test void smallAlbumDownloadsEveryPhotoWithoutAButton() throws Exception {

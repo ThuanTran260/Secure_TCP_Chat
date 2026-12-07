@@ -2,6 +2,7 @@ package com.example.securechat.gui;
 
 import com.example.securechat.model.ChatMessage;
 import com.example.securechat.testsupport.ChatPeers;
+import com.example.securechat.testsupport.TestFiles;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -110,6 +111,7 @@ class GroupInfoDialogTest {
                 assertDownloads(root, 30);
                 assertTrue(fx(() -> more(dialog).isEmpty()), "Everything is shown");
             } finally { runFx(dialog::close); }
+            TestFiles.deleteWhenReleased(dir.resolve("cache")); // the tiles may still be decoding
         } finally { io.shutdownNow(); }
     }
 
