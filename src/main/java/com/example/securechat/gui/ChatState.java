@@ -29,6 +29,8 @@ public final class ChatState {
     private final Map<String, List<SharedFile>> pendingFiles = new HashMap<>();
     private final List<Runnable> listeners = new ArrayList<>();
     private final Map<String, Person> people = new LinkedHashMap<>();
+    /** Users whose DM was removed by an unfriend in this session, until they are friends again. */
+    private final Set<String> exFriends = new HashSet<>();
     private final List<Person> pendingSearch = new ArrayList<>();
     private List<Person> searchResults = List.of();
     /** True when the previous search cycle has ended, so the next result starts a new list. */
@@ -89,7 +91,7 @@ public final class ChatState {
                 String relation = message.getRelation() == null ? "none" : message.getRelation();
                 Person previous = people.put(user,
                         new Person(user, message.getDisplayName(), message.getAvatarFileId(), relation));
-                if ("friends".equals(relation)) addDm(user);
+                if ("friends".equals(relation)) { exFriends.remove(user); addDm(user); }
                 else if (previous != null && "friends".equals(previous.relation())) dropDm(user);
                 refreshDmTitle(user);
             }
@@ -126,9 +128,9 @@ public final class ChatState {
                 if (id == null || ConversationIds.LOBBY.equals(id)) return;
                 if (ConversationIds.isAvatar(id)) return; // Avatar uploads are not chat content.
                 if (!conversations.containsKey(id) && ConversationIds.isDm(id)) {
-                    // A late line from an ex-friend must not bring the DM back. Unknown peers are let
-                    // through: their line may simply have arrived before the friend list.
-                    if (ConversationIds.dmMembers(id).stream().anyMatch(this::knownNonFriend)) return;
+                    // A late line from an ex-friend must not bring the DM back. Any other peer is let
+                    // through: at login a line (and a profile) may arrive before the friend list.
+                    if (ConversationIds.dmMembers(id).stream().anyMatch(exFriends::contains)) return;
                     for (String member : ConversationIds.dmMembers(id)) addDm(member);
                 }
                 if (!store(id, message, me.equals(message.getFrom()))) return;
@@ -151,14 +153,10 @@ public final class ChatState {
         return true;
     }
 
-    private boolean knownNonFriend(String user) {
-        Person known = people.get(user);
-        return !me.equals(user) && known != null && !"friends".equals(known.relation());
-    }
-
     /** Forgets the DM with someone who is no longer a friend. */
     private void dropDm(String user) {
         if (me.equals(user)) return;
+        exFriends.add(user);
         try {
             dropConversation(ConversationIds.dm(me, user));
         } catch (IllegalArgumentException ignored) {

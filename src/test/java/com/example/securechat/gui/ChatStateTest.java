@@ -251,9 +251,19 @@ class ChatStateTest {
         assertTrue(state.friends().isEmpty());
         assertTrue(state.person("binh").isEmpty());
     }
+    @Test void profileBeforeFriendDoesNotDropLiveDm() {
+        ChatState state = new ChatState("an");
+        // At login a profile broadcast can overtake the friend list, with a live DM line in between.
+        state.apply(ChatMessage.profile("binh", "Bình", null));
+        state.apply(ChatMessage.chatIn("dm:an:binh", 2, "binh", "hello", 1));
+        state.apply(ChatMessage.friend("binh", "Bình", null, "friends"));
+        assertEquals(List.of("dm:an:binh"), state.conversations().stream().map(ChatState.Conversation::id).toList());
+        assertEquals(1, state.messages("dm:an:binh").size());
+        assertEquals(1, state.unread("dm:an:binh"));
+    }
     @Test void dmMessageTitleUsesDisplayName() {
         ChatState state = new ChatState("an");
-        state.apply(ChatMessage.friend("binh", "Bình", null, "friends"));
+        state.apply(ChatMessage.profile("binh", "Bình", null));
         state.apply(ChatMessage.chatIn("dm:an:binh", 2, "binh", "hello", 1));
         assertEquals("Bình", state.conversations().stream()
                 .filter(c -> c.id().equals("dm:an:binh")).findFirst().orElseThrow().title());
