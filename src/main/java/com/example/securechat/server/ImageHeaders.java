@@ -68,13 +68,10 @@ final class ImageHeaders {
     private static Size jpeg(DataInputStream in) throws IOException {
         in.skipNBytes(JPEG.length);
         while (true) {
-            // A decoder would skip stray bytes and might then find another frame than this walk, so refuse them.
-            if (in.readUnsignedByte() != 0xFF) throw unreadable();
-            int marker = in.readUnsignedByte();
-            while (marker == 0xFF) marker = in.readUnsignedByte(); // fill bytes
+            int marker = nextMarker(in);
             if (marker == 0x01 || (marker >= 0xD0 && marker <= 0xD8)) continue; // no length follows
-            // FF00 is not a marker; image data or the end before any frame header means there is no size.
-            if (marker == 0x00 || marker == 0xD9 || marker == 0xDA) throw unreadable();
+            // Image data or the end before any frame header means there is no size.
+            if (marker == 0xD9 || marker == 0xDA) throw unreadable();
             int length = in.readUnsignedShort();
             if (length < 2) throw unreadable();
             // C4, C8 and CC are DHT, JPG and DAC, not frame headers.
@@ -86,6 +83,23 @@ final class ImageHeaders {
             }
             in.skipNBytes(length - 2);
         }
+    }
+
+    /**
+     * Does what libjpeg's {@code next_marker} does, so this walk and the viewers' decoder find the same frame
+     * header: bytes before 0xFF are discarded, further 0xFF are fill bytes, and FF00 is not a marker.
+     */
+    private static int nextMarker(DataInputStream in) throws IOException {
+        int marker;
+        do {
+            while (in.readUnsignedByte() != 0xFF) {
+                // stray byte
+            }
+            do {
+                marker = in.readUnsignedByte();
+            } while (marker == 0xFF);
+        } while (marker == 0x00);
+        return marker;
     }
 
     /** The logical screen descriptor follows the signature; viewers hold one such screen for every frame. */

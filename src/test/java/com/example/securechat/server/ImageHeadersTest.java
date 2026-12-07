@@ -45,15 +45,22 @@ class ImageHeadersTest {
         }
     }
 
-    @Test void jpegFillBytesAreSkippedAndStrayBytesRefused() throws Exception {
-        // 0xFF fill bytes may precede any marker.
-        assertEquals(size(4, 3), read(new byte[] {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF,
-                (byte) 0xC0, 0, 7, 8, 0, 3, 0, 4}));
-        // Decoders resynchronise over these, so the frame they use might not be the one read here.
+    @Test void jpegFillAndStrayBytesAreSkippedLikeLibjpeg() throws Exception {
+        // 0xFF fill bytes, garbage and a stuffed zero (FF00) may all precede a marker; libjpeg discards them.
         for (byte[] data : new byte[][] {
+                {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xC0, 0, 7, 8, 0, 3, 0, 4},
                 {(byte) 0xFF, (byte) 0xD8, 0x12, (byte) 0xFF, (byte) 0xC0, 0, 7, 8, 0, 3, 0, 4},
-                {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, 0, 0, 2, (byte) 0xFF, (byte) 0xC0, 0, 7, 8, 0, 3, 0, 4}}) {
-            assertThrows(IllegalStateException.class, () -> read(data));
+                {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, 0, 0, 2, (byte) 0xFF, (byte) 0xC0, 0, 7, 8, 0, 3, 0, 4},
+                {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xFF, 0, 0x55, (byte) 0xFF, (byte) 0xC0, 0, 7, 8, 0, 3, 0, 4}}) {
+            assertEquals(size(4, 3), read(data), Arrays.toString(data));
+        }
+        assertEquals(size(9000, 9000), read(TestImages.jpegWithStrayBytes(9000, 9000)));
+        // Nothing but garbage, or image data reached through it, still leaves no size.
+        for (byte[] data : new byte[][] {
+                {(byte) 0xFF, (byte) 0xD8, 0x12, 0x34},
+                {(byte) 0xFF, (byte) 0xD8, 0x12, (byte) 0xFF, (byte) 0xDA, 0, 2},
+                {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, 0, (byte) 0xFF, (byte) 0xD9}}) {
+            assertThrows(IllegalStateException.class, () -> read(data), Arrays.toString(data));
         }
     }
 

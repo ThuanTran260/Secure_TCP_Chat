@@ -27,6 +27,17 @@ public final class TestImages {
         return out.array();
     }
 
+    /** {@link #jpeg} with garbage and a stuffed zero between APP0 and the frame header, as libjpeg tolerates. */
+    public static byte[] jpegWithStrayBytes(int width, int height) {
+        byte[] clean = jpeg(0xC0, width, height);
+        int frameHeader = 20; // SOI and the 18-byte APP0 segment
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.write(clean, 0, frameHeader);
+        out.writeBytes(new byte[] {0x12, 0x34, (byte) 0xFF, 0, 0, 2});
+        out.write(clean, frameHeader, clean.length - frameHeader);
+        return out.toByteArray();
+    }
+
     public static byte[] gif(int width, int height) {
         return ByteBuffer.allocate(14).order(ByteOrder.LITTLE_ENDIAN)
                 .put("GIF89a".getBytes(StandardCharsets.US_ASCII))

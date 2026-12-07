@@ -55,6 +55,11 @@ class ChatServerImageTest extends ServerFeatureTestSupport {
         assertRefused("lobby", TestImages.bmp(9000, 9000));
     }
 
+    @Test void jpegFrameHeaderBehindStrayBytesIsMeasured() throws Exception {
+        assertRefused(group, TestImages.jpegWithStrayBytes(9000, 9000));
+        assertAccepted(group, TestImages.jpegWithStrayBytes(64, 48));
+    }
+
     @Test void emptyDimensionsAndTruncatedHeadersAreRefused() throws Exception {
         assertRefused(group, TestPng.bytes(0, 10, 100));
         assertRefused(group, TestPng.bytes(10, -1, 100));
