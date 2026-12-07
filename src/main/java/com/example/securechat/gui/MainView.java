@@ -452,7 +452,7 @@ public final class MainView extends BorderPane {
     }
     private void closeRecorder() { Thread close = new Thread(recorder::close, "recorder-close"); close.setDaemon(true); close.start(); }
     public void dispose() {
-        disposed = true; groupInfos.values().forEach(Dialog::hide); profileWindows.values().forEach(ProfileWindow::close);
+        disposed = true; groupInfos.values().forEach(Dialog::hide); profileWindows.values().forEach(ProfileWindow::close); if (addFriend != null) addFriend.hide();
         commands.shutdownNow(); recordTimer.stop(); if (media != null) media.dispose(); if (profileMedia != null) profileMedia.dispose(); closeRecorder();
     }
     @FunctionalInterface interface Work { void run() throws Exception; }

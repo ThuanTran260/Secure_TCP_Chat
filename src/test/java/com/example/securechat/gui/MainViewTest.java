@@ -16,6 +16,7 @@ import javafx.application.Platform;
 import javafx.scene.Node;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
+import javafx.scene.control.Button;
 import javafx.scene.control.Labeled;
 import javafx.scene.control.ListView;
 import javafx.scene.control.ScrollPane;
@@ -94,6 +95,30 @@ class MainViewTest {
                 assertFalse(fx(() -> showing("picture.png")), "Media of a removed DM must be released");
             } finally { runFx(view::dispose); }
         }
+    }
+
+    @Test void logoutClosesTheAddFriendDialog() throws Exception {
+        try (ChatPeers env = ChatPeers.withFriends(dir.resolve("data"), "an", "binh")) {
+            var an = env.login("an");
+            MainView view = openDm(an);
+            Stage stage = fx(() -> { Stage shown = new Stage(); shown.setScene(view.getScene()); shown.show(); return shown; });
+            try {
+                runFx(() -> nodes(view).stream().filter(node -> node instanceof Button button && "Thêm bạn".equals(button.getText()))
+                        .map(Button.class::cast).findFirst().orElseThrow().fire());
+                assertEquals(1, fx(() -> ownedBy(stage)), "The add-friend dialog should be open");
+
+                runFx(view::dispose);
+
+                assertEquals(0, fx(() -> ownedBy(stage)), "Logout must leave no window of the old view");
+            } finally {
+                runFx(() -> { view.dispose(); List.copyOf(Window.getWindows()).forEach(Window::hide); });
+            }
+        }
+    }
+
+    private static long ownedBy(Stage owner) {
+        return Window.getWindows().stream()
+                .filter(window -> window instanceof Stage stage && stage.getOwner() == owner && stage.isShowing()).count();
     }
 
     @Test void noTlsTextInViews() throws Exception {
