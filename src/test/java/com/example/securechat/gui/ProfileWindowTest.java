@@ -1,6 +1,7 @@
 package com.example.securechat.gui;
 
 import com.example.securechat.model.ChatMessage;
+import com.example.securechat.model.ConversationIds;
 import com.example.securechat.testsupport.ChatPeers;
 import com.example.securechat.testsupport.TestFiles;
 import java.awt.image.BufferedImage;
@@ -11,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CountDownLatch;
@@ -402,6 +404,44 @@ class ProfileWindowTest {
                 assertEquals(1, avatars.loadListenerCount());
             }
         });
+    }
+
+    @Test void loadingMorePhotosKeepsTheTilesAlreadyShown() throws Exception {
+        MediaCache cache = new MediaCache(dir.resolve("securechat-cache").resolve("tiles"));
+        List<ChatMessage> listed = GroupInfoDialogTest.cachedPhotos(cache, ConversationIds.album("an"), 30);
+        List<String> requested = new ArrayList<>();
+        cache.onRequest = requested::add;
+        ChatState state = new ChatState("an");
+        runFx(() -> {
+            ProfileWindow window = new ProfileWindow(null, null, state, new AvatarImages(null, cache, () -> { }), cache,
+                    "an", "an", action -> { }, IO, user -> { }, user -> { }, (image, title) -> { });
+            window.show();
+            listed.forEach(state::apply);
+        });
+        List<Node> first = fx(this::tiles);
+        assertEquals(24, first.size());
+        waitFor(() -> fx(() -> thumbnails().size() == 24), 8_000);
+
+        runFx(() -> button(showing(TITLE).get(0), "Xem thêm").fire());
+
+        List<Node> all = fx(this::tiles);
+        assertEquals(30, all.size());
+        for (int i = 0; i < 24; i++) assertSame(first.get(i), all.get(i), "tile " + i);
+        runFx(() -> {
+            for (int i = 0; i < 30; i++) {
+                String id = listed.get(i).getFileId();
+                assertEquals(1, Collections.frequency(requested, id), "requests for photo " + i);
+            }
+            state.apply(ChatMessage.fileDeleted(listed.get(29).getFileId()));
+        });
+
+        List<Node> rebuilt = fx(this::tiles);
+        assertEquals(29, rebuilt.size());
+        assertTrue(Collections.disjoint(all, rebuilt), "A new file list is built anew");
+    }
+
+    private List<Node> tiles() {
+        return nodes(root(showing(TITLE).get(0))).stream().filter(node -> node.getStyleClass().contains("media-tile")).toList();
     }
 
     private void postAlbum(int count) throws Exception {

@@ -8,6 +8,7 @@ import java.util.ArrayDeque;
 import java.util.Objects;
 import java.util.Queue;
 import java.util.concurrent.*;
+import java.util.function.Consumer;
 
 /** Coalesces downloads and exposes only complete files, never partial media. */
 public final class MediaCache {
@@ -25,6 +26,9 @@ public final class MediaCache {
     private int inFlight;
     private final ConcurrentHashMap<String, CompletableFuture<Path>> downloads = new ConcurrentHashMap<>();
 
+    /** Told the id of every file asked for; tests count the requests with it. */
+    Consumer<String> onRequest = fileId -> { };
+
     public MediaCache(Path root) { this.root = Objects.requireNonNull(root).toAbsolutePath().normalize(); }
 
     public Path pathFor(String fileId, String fileName) {
@@ -40,6 +44,7 @@ public final class MediaCache {
 
     public CompletableFuture<Path> get(ChatClient client, String fileId, String fileName) {
         Path target = pathFor(fileId, fileName);
+        onRequest.accept(fileId);
         CompletableFuture<Path> result = downloads.computeIfAbsent(fileId, unused -> {
             CompletableFuture<Path> file = new CompletableFuture<>();
             ORDER.execute(() -> {

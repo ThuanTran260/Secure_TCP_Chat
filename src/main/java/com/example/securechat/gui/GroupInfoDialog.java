@@ -47,6 +47,8 @@ public final class GroupInfoDialog extends Dialog<Void> {
     /** The media grid with the button that asks for its next page. */
     private final VBox mediaBox = new VBox(mediaGrid);
     private final TilePages mediaPages = new TilePages();
+    /** The tiles of {@code shownFiles} by file id, so "Xem thêm" does not decode the shown photos again. */
+    private final Map<String, Node> mediaTiles = new HashMap<>();
     /** Tiles download as they are built, so none is built before the media tab has been selected. */
     private boolean mediaOpened;
     private final VBox fileRows = new VBox(10);
@@ -220,6 +222,7 @@ public final class GroupInfoDialog extends Dialog<Void> {
 
     private void renderFiles(List<ChatState.SharedFile> files) {
         fileRows.getChildren().clear();
+        mediaTiles.clear();
         List<ChatState.SharedFile> visual = media(files), documents = documents(files);
         mediaPane.getChildren().setAll(visual.isEmpty() ? empty("Chưa có ảnh hoặc video") : scroll(mediaBox));
         filePane.getChildren().setAll(documents.isEmpty() ? empty("Chưa có file") : scroll(fileRows));
@@ -233,7 +236,7 @@ public final class GroupInfoDialog extends Dialog<Void> {
         if (!mediaOpened) return;
         List<ChatState.SharedFile> source = shownFiles, visual = media(source);
         for (ChatState.SharedFile file : visual.subList(0, mediaPages.shown(visual.size())))
-            mediaGrid.getChildren().add(tile(file, source));
+            mediaGrid.getChildren().add(mediaTiles.computeIfAbsent(file.fileId(), id -> tile(file, source)));
         if (mediaPages.hasMore(visual.size())) {
             Button more = new Button("Xem thêm"); more.getStyleClass().add("small-button");
             VBox.setMargin(more, new Insets(0, 0, 10, 0));

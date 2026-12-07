@@ -9,8 +9,10 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.stream.Stream;
@@ -20,6 +22,7 @@ import javafx.scene.Parent;
 import javafx.scene.control.Button;
 import javafx.scene.control.Labeled;
 import javafx.scene.control.TabPane;
+import javafx.scene.image.ImageView;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -104,6 +107,73 @@ class GroupInfoDialogTest {
     private static void assertListeners(ChatState state, AvatarImages avatars, int windows) {
         assertEquals(windows, state.listenerCount(), "state listeners");
         assertEquals(windows + 1, avatars.loadListenerCount(), "avatar load listeners");
+    }
+
+    @Test @Timeout(45) void loadingMorePhotosKeepsTheTilesAlreadyShown(@TempDir Path dir) throws Exception {
+        try { Platform.startup(() -> {}); } catch (IllegalStateException alreadyStarted) { }
+        MediaCache cache = new MediaCache(dir.resolve("cache"));
+        List<ChatMessage> listed = cachedPhotos(cache, GROUP, 30);
+        List<String> requested = new ArrayList<>();
+        cache.onRequest = requested::add;
+        ChatState state = new ChatState("an");
+        GroupInfoDialog dialog = fx(() -> {
+            Platform.setImplicitExit(false);
+            state.apply(ChatMessage.groupInfo(GROUP, "Nhóm", List.of("an", "binh"), "an"));
+            GroupInfoDialog created = new GroupInfoDialog(null, null, state, new AvatarImages(null, cache, () -> { }), cache,
+                    GROUP, action -> { }, Runnable::run, failure -> { }, user -> { });
+            created.show();
+            listed.forEach(state::apply);
+            TabPane tabs = nodes(created).stream().filter(TabPane.class::isInstance).map(TabPane.class::cast)
+                    .findFirst().orElseThrow();
+            tabs.getSelectionModel().select(1);
+            return created;
+        });
+        try {
+            List<Node> first = fx(() -> tiles(dialog));
+            assertEquals(24, first.size());
+            waitFor(() -> fx(() -> first.stream().allMatch(GroupInfoDialogTest::decoded)), 8_000);
+
+            runFx(() -> more(dialog).orElseThrow().fire());
+
+            List<Node> all = fx(() -> tiles(dialog));
+            assertEquals(30, all.size());
+            for (int i = 0; i < 24; i++) assertSame(first.get(i), all.get(i), "tile " + i);
+            runFx(() -> {
+                for (int i = 0; i < 30; i++) {
+                    String id = listed.get(i).getFileId();
+                    assertEquals(1, Collections.frequency(requested, id), "requests for photo " + i);
+                }
+                state.apply(ChatMessage.fileDeleted(listed.get(29).getFileId()));
+            });
+
+            List<Node> rebuilt = fx(() -> tiles(dialog));
+            assertEquals(29, rebuilt.size());
+            assertTrue(Collections.disjoint(all, rebuilt), "A new file list is built anew");
+        } finally { runFx(dialog::close); }
+        TestFiles.deleteWhenReleased(dir.resolve("cache")); // the tiles may still be decoding
+    }
+
+    /** The server's listing of {@code count} photos that are already in the cache, so no client is needed. */
+    static List<ChatMessage> cachedPhotos(MediaCache cache, String conversation, int count) throws IOException {
+        List<ChatMessage> lines = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            String id = UUID.randomUUID().toString();
+            Path picture = cache.pathFor(id, "dalat.png");
+            Files.createDirectories(picture.getParent());
+            ImageIO.write(new BufferedImage(8, 8, BufferedImage.TYPE_INT_RGB), "png", picture.toFile());
+            lines.add(ChatMessage.fileInfo(conversation, id, "dalat.png", "image/png", 1, "image", "an",
+                    System.currentTimeMillis()));
+        }
+        lines.add(ChatMessage.fileListEnd(conversation));
+        return lines;
+    }
+
+    private static List<Node> tiles(GroupInfoDialog dialog) {
+        return nodes(dialog).stream().filter(node -> node.getStyleClass().contains("media-tile")).toList();
+    }
+
+    private static boolean decoded(Node tile) {
+        return nodes(tile).stream().anyMatch(ImageView.class::isInstance);
     }
 
     @Test @Timeout(45) void groupPhotosDownloadOnlyFromTheMediaTabOnePageAtATime(@TempDir Path dir) throws Exception {

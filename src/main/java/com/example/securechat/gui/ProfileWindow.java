@@ -5,7 +5,9 @@ import com.example.securechat.model.ConversationIds;
 import java.io.File;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.Executor;
@@ -63,6 +65,8 @@ public final class ProfileWindow {
     private final VBox photos = new VBox(10);
     /** Kept for the life of the window, so a new album list or a reopening shows as many photos as before. */
     private final TilePages pages = new TilePages();
+    /** The posts of {@code shownPhotos} by file id, so "Xem thêm" does not decode the shown photos again. */
+    private final Map<String, Node> tiles = new HashMap<>();
     /** Registered on the state and the avatar cache only while the window is shown. */
     private final Runnable listener = this::render;
     /** Shows the photo chooser (null result = cancelled); tests replace it, the native dialog cannot be driven. */
@@ -145,7 +149,7 @@ public final class ProfileWindow {
                 : state.person(username).map(ChatState.Person::avatarFileId).orElse(null));
         if (!model.equals(shownModel)) { shownModel = model; renderModel(model); }
         List<ChatState.SharedFile> files = model.showDetails() ? state.sharedFiles(ConversationIds.album(username)) : null;
-        if (!Objects.equals(files, shownPhotos)) { shownPhotos = files; renderPhotos(files); }
+        if (!Objects.equals(files, shownPhotos)) { shownPhotos = files; tiles.clear(); renderPhotos(files); }
     }
 
     private void renderAvatar(String displayName, String fileId) {
@@ -308,7 +312,7 @@ public final class ProfileWindow {
             left -= visible.size();
             Label date = new Label(day.label()); date.getStyleClass().add("muted");
             FlowPane grid = new FlowPane(8, 8);
-            for (ChatState.SharedFile file : visible) grid.getChildren().add(photo(file, files));
+            for (ChatState.SharedFile file : visible) grid.getChildren().add(tiles.computeIfAbsent(file.fileId(), id -> photo(file, files)));
             photos.getChildren().addAll(date, grid);
         }
         if (pages.hasMore(files.size())) {
