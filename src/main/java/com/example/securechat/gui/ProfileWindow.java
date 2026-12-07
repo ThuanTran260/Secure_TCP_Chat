@@ -222,7 +222,7 @@ public final class ProfileWindow {
     }
 
     private void editProfile() {
-        new ProfileEditDialog(stage, state, avatars, me).showAndWait().ifPresent(result -> runIfShowing(() -> {
+        new ProfileEditDialog(stage, state, avatars, me, work).showAndWait().ifPresent(result -> runIfShowing(() -> {
             ProfileEditDialog.apply(client, result);
             // The profile broadcast carries no birth date, gender or bio.
             client.requestProfile(me);

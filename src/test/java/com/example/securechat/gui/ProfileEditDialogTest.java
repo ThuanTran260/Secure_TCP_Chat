@@ -11,11 +11,24 @@ import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
+import java.util.ArrayDeque;
+import java.util.List;
+import java.util.Queue;
 import java.util.zip.CRC32;
+import javafx.application.Platform;
+import javafx.scene.Node;
+import javafx.scene.control.Button;
+import javafx.scene.control.ButtonType;
+import javafx.scene.control.Label;
+import javafx.scene.image.ImageView;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.StackPane;
+import javafx.scene.layout.VBox;
 import javax.imageio.ImageIO;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
+import static com.example.securechat.gui.VideoPlayerTest.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 @Timeout(45)
@@ -152,6 +165,122 @@ class ProfileEditDialogTest {
             var error = assertThrows(IllegalArgumentException.class, () -> ProfileEditDialog.coverFrom(bad), bad.toString());
             assertEquals("Không thể dùng ảnh này làm ảnh bìa", error.getMessage(), bad.toString());
         }
+    }
+
+    @Test void avatarIsReadAndConvertedOffTheFxThread() throws Exception {
+        Queue<Runnable> held = new ArrayDeque<>();
+        ProfileEditDialog dialog = shownDialog(held);
+        try {
+            Path picked = dir.resolve("avatar.png");
+            runFx(() -> {
+                dialog.pickAvatar(picked);
+                assertTrue(button(dialog, "Lưu").isDisabled(), "Save waits for the conversion");
+                assertTrue(button(dialog, "Đổi ảnh đại diện").isDisabled());
+                assertTrue(button(dialog, "Đổi ảnh bìa").isDisabled());
+            });
+            // Written after the pick, so reading it on the FX thread would have failed.
+            Files.write(picked, picture(200, 200));
+            assertNull(fx(() -> result(dialog).avatarPng()), "Nothing is converted yet");
+            assertEquals(1, held.size());
+
+            held.remove().run();
+
+            runFx(() -> {
+                assertNotNull(result(dialog).avatarPng());
+                assertTrue(((StackPane) content(dialog).get(0)).lookupAll("*").stream().anyMatch(ImageView.class::isInstance),
+                        "The preview shows the new photo");
+                assertFalse(button(dialog, "Lưu").isDisabled());
+                assertFalse(button(dialog, "Đổi ảnh đại diện").isDisabled());
+                assertFalse(button(dialog, "Đổi ảnh bìa").isDisabled());
+            });
+        } finally { runFx(dialog::close); }
+    }
+
+    @Test void coverFailureIsReportedAndTheNextPickSucceeds() throws Exception {
+        Queue<Runnable> held = new ArrayDeque<>();
+        ProfileEditDialog dialog = shownDialog(held);
+        try {
+            Path text = Files.writeString(dir.resolve("text.png"), "not an image");
+            runFx(() -> {
+                dialog.pickCover(text);
+                assertTrue(button(dialog, "Đổi ảnh bìa").isDisabled());
+                assertFalse(texts(dialog).contains(AvatarImages.COVER_ERROR), "Not read yet");
+            });
+            held.remove().run();
+            runFx(() -> {
+                assertTrue(texts(dialog).contains(AvatarImages.COVER_ERROR), texts(dialog).toString());
+                assertTrue(button(dialog, "Lưu").isDisabled(), "Nothing has changed");
+                assertFalse(button(dialog, "Đổi ảnh bìa").isDisabled());
+                assertFalse(button(dialog, "Đổi ảnh đại diện").isDisabled());
+            });
+
+            Path wide = Files.write(dir.resolve("wide.png"), picture(1200, 400));
+            double before = fx(() -> dialog.getDialogPane().getScene().getWindow().getHeight());
+            runFx(() -> dialog.pickCover(wide));
+            held.remove().run();
+
+            runFx(() -> {
+                assertNotNull(result(dialog).coverPng());
+                assertTrue(content(dialog).get(1).isVisible(), "The cover preview is shown");
+                assertTrue(dialog.getDialogPane().getScene().getWindow().getHeight() > before, "The window grows with it");
+                assertFalse(texts(dialog).contains(AvatarImages.COVER_ERROR), "The error is gone");
+                assertFalse(button(dialog, "Lưu").isDisabled());
+            });
+        } finally { runFx(dialog::close); }
+    }
+
+    @Test void resultForAClosedDialogIsDropped() throws Exception {
+        Queue<Runnable> held = new ArrayDeque<>();
+        ProfileEditDialog dialog = shownDialog(held);
+        Path picked = Files.write(dir.resolve("avatar.png"), picture(200, 200));
+        runFx(() -> dialog.pickAvatar(picked));
+        runFx(dialog::close);
+
+        held.remove().run();
+
+        assertNull(fx(() -> result(dialog).avatarPng()));
+    }
+
+    private ProfileEditDialog shownDialog(Queue<Runnable> held) {
+        try { Platform.startup(() -> {}); } catch (IllegalStateException alreadyStarted) { }
+        return fx(() -> {
+            Platform.setImplicitExit(false);
+            ProfileEditDialog dialog = new ProfileEditDialog(null, new ChatState("an"),
+                    new AvatarImages(null, new MediaCache(dir), () -> { }), "an", held::add);
+            dialog.show();
+            return dialog;
+        });
+    }
+
+    private static byte[] picture(int width, int height) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        assertTrue(ImageIO.write(new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB), "png", out));
+        return out.toByteArray();
+    }
+
+    private static Button button(ProfileEditDialog dialog, String text) {
+        ButtonType type = dialog.getDialogPane().getButtonTypes().stream()
+                .filter(candidate -> text.equals(candidate.getText())).findFirst().orElse(null);
+        if (type != null) return (Button) dialog.getDialogPane().lookupButton(type);
+        return content(dialog).stream().filter(HBox.class::isInstance).flatMap(row -> ((HBox) row).getChildren().stream())
+                .filter(node -> node instanceof Button found && text.equals(found.getText()))
+                .map(Button.class::cast).findFirst().orElseThrow();
+    }
+
+    private static List<Node> content(ProfileEditDialog dialog) {
+        return ((VBox) dialog.getDialogPane().getContent()).getChildren();
+    }
+
+    private static List<String> texts(ProfileEditDialog dialog) {
+        return content(dialog).stream().filter(node -> node instanceof Label && node.isVisible())
+                .map(node -> ((Label) node).getText()).toList();
+    }
+
+    /** What the dialog would hand back if Save were pressed now. */
+    private static ProfileEditDialog.Result result(ProfileEditDialog dialog) {
+        ButtonType save = dialog.getDialogPane().getButtonTypes().stream()
+                .filter(type -> "Lưu".equals(type.getText())).findFirst().orElseThrow();
+        return dialog.getResultConverter().call(save);
     }
 
     /** Logs in and reads past the lines the server sends by itself at login. */
