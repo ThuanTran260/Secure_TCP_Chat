@@ -83,7 +83,7 @@ public final class ServerMain {
         }, "chat-shutdown"));
 
         try {
-            server.seedFriends(List.of("an", "binh", "chi"));
+            seedFriendsOnce(server, data.resolve("friends-seeded"), List.of("an", "binh", "chi"));
         } catch (IOException e) {
             fail("Không thể lưu danh sách bạn bè mặc định: " + e.getMessage());
             return;
@@ -101,6 +101,18 @@ public final class ServerMain {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
+    }
+
+    /**
+     * Seeds the sample friendships only when {@code marker} does not exist yet, so a removed friendship
+     * stays removed across restarts. The marker is written after seeding succeeded, so a failed start
+     * seeds again next time. Returns true when this call seeded.
+     */
+    static boolean seedFriendsOnce(ChatServer server, Path marker, List<String> usernames) throws IOException {
+        if (Files.exists(marker)) return false;
+        server.seedFriends(usernames);
+        Files.createFile(marker);
+        return true;
     }
 
     private static int parsePort(String value) {

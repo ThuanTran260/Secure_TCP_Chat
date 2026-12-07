@@ -91,6 +91,7 @@ public final class ChatServer {
     /**
      * Makes every pair of the given accounts friends; names that are not registered users are skipped.
      * Idempotent, and meant to run before {@link #start()} so no client sees a half-seeded state.
+     * It would restore removed friendships, so {@link ServerMain} runs it once per data directory.
      */
     public void seedFriends(List<String> usernames) throws IOException {
         List<String> existing = usernames.stream().distinct().filter(users::exists).toList();
