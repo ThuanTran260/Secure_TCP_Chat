@@ -4,8 +4,10 @@ import com.example.securechat.client.ChatClient;
 import com.example.securechat.common.Protocol;
 import com.example.securechat.model.ChatMessage;
 import com.example.securechat.server.ChatServer;
+import com.example.securechat.server.FriendStore;
 import com.example.securechat.server.LoginThrottle;
 import com.example.securechat.server.ServerOptions;
+import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -24,11 +26,33 @@ public final class ChatPeers implements AutoCloseable {
     private final List<Peer> peers = new ArrayList<>();
 
     public ChatPeers(Path data) throws Exception {
+        this(data, List.<String[]>of());
+    }
+
+    /**
+     * Starts a server whose data directory already holds friendships for the given
+     * {@code {userA, userB}} pairs, so tests that send direct messages need no request/accept flow.
+     */
+    public static ChatPeers withFriends(Path data, String userA, String userB) throws Exception {
+        return new ChatPeers(data, List.<String[]>of(new String[] {userA, userB}));
+    }
+
+    private ChatPeers(Path data, List<String[]> friendPairs) throws Exception {
+        seedFriends(data, friendPairs);
         clientContext = TestTls.client();
         server = new ChatServer(TestTls.server(),
                 TestUsers.store(), 0, new ServerOptions(Duration.ofSeconds(5), 256,
                 LoginThrottle.defaults(), data));
         port = server.start();
+    }
+
+    private static void seedFriends(Path data, List<String[]> pairs) throws IOException {
+        if (pairs.isEmpty()) return;
+        FriendStore store = new FriendStore(data.resolve("friends.json"));
+        for (String[] pair : pairs) {
+            store.request(pair[0], pair[1]);
+            store.respond(pair[1], pair[0], true);
+        }
     }
 
     public Peer login(String username) throws Exception {
@@ -49,6 +73,25 @@ public final class ChatPeers implements AutoCloseable {
             }
         } finally {
             Arrays.fill(password, '\0');
+        }
+        client.startReceiving(peer.messages::add, peer.closed::add);
+        return peer;
+    }
+
+    /** Registers a brand-new account and stays connected as that user (the server treats it as logged in). */
+    public Peer register(String username, String password) throws Exception {
+        ChatClient client = new ChatClient(clientContext);
+        Peer peer = new Peer(client);
+        peers.add(peer);
+        client.connect("localhost", port, Protocol.CONNECT_TIMEOUT_MS);
+        char[] chars = password.toCharArray();
+        try {
+            ChatMessage result = client.register(username, chars);
+            if (!Boolean.TRUE.equals(result.getSuccess())) {
+                throw new AssertionError("Register failed: " + result.getContent());
+            }
+        } finally {
+            Arrays.fill(chars, '\0');
         }
         client.startReceiving(peer.messages::add, peer.closed::add);
         return peer;

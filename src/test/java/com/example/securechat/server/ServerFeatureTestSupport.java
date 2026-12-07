@@ -97,6 +97,22 @@ abstract class ServerFeatureTestSupport {
         throw new AssertionError("Expected message did not arrive");
     }
 
+    /**
+     * Makes two online users friends: {@code a} requests, {@code b} accepts, then both sides see the
+     * {@code friends} relation. {@code b} waits for the incoming notice first so its response cannot
+     * overtake the request on the server.
+     */
+    void befriend(RawTlsClient a, String userA, RawTlsClient b, String userB) throws IOException {
+        a.send(ChatMessage.friendRequest(userB));
+        await(b, m -> "friend".equals(m.getType()) && userA.equals(m.getUsername())
+                && "incoming".equals(m.getRelation()));
+        b.send(ChatMessage.friendResponse(userA, true));
+        await(a, m -> "friend".equals(m.getType()) && userB.equals(m.getUsername())
+                && "friends".equals(m.getRelation()));
+        await(b, m -> "friend".equals(m.getType()) && userA.equals(m.getUsername())
+                && "friends".equals(m.getRelation()));
+    }
+
     ChatMessage message(RawTlsClient client, String content) throws IOException {
         return await(client, m -> "message".equals(m.getType()) && content.equals(m.getContent()));
     }

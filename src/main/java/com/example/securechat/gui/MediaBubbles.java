@@ -83,17 +83,32 @@ public final class MediaBubbles {
     private void image(VBox box, ChatMessage message, Path path) {
         Image image = new Image(path.toUri().toString(), 0, 0, true, true, true);
         ImageView view = new ImageView(image); view.setFitWidth(240); view.setFitHeight(240); view.setPreserveRatio(true); view.setSmooth(true);
-        view.setCursor(Cursor.HAND); view.setOnMouseClicked(event -> {
-            Stage preview = new Stage(); preview.initOwner(owner); preview.setTitle(name(message));
-            ImageView full = new ImageView(image); full.setPreserveRatio(true);
-            StackPane pane = new StackPane(full); pane.setPadding(new Insets(16)); pane.setStyle("-fx-background-color: #17202e;");
-            full.fitWidthProperty().bind(pane.widthProperty().subtract(32)); full.fitHeightProperty().bind(pane.heightProperty().subtract(32));
-            preview.setScene(new Scene(pane, 800, 600)); previews.add(preview);
-            preview.setOnHidden(hidden -> previews.remove(preview)); preview.show();
-        });
+        view.setCursor(Cursor.HAND); view.setOnMouseClicked(event -> preview(image, name(message)));
         box.getChildren().add(view);
         image.errorProperty().addListener((observable, oldValue, failed) -> { if (failed) imageFailed(box, message); });
         if (image.isError()) imageFailed(box, message);
+    }
+
+    /** Opens the large-image window; it is owned by this instance, so dispose closes it. */
+    void preview(Image image, String title) {
+        Stage preview = new Stage(); preview.initOwner(owner); preview.setTitle(title);
+        ImageView full = new ImageView(image); full.setPreserveRatio(true);
+        StackPane pane = new StackPane(full); pane.setPadding(new Insets(16)); pane.setStyle("-fx-background-color: #17202e;");
+        full.fitWidthProperty().bind(pane.widthProperty().subtract(32)); full.fitHeightProperty().bind(pane.heightProperty().subtract(32));
+        preview.setScene(new Scene(pane, 800, 600)); previews.add(preview);
+        preview.setOnHidden(hidden -> previews.remove(preview)); preview.show();
+    }
+
+    /**
+     * Opens a window with the same player or file card a chat bubble shows for this attachment. The window gets
+     * its own instance, so closing it stops and releases its player, even one that is still loading.
+     */
+    void preview(ChatMessage message) {
+        MediaBubbles own = new MediaBubbles(work, owner, errors, target, loader);
+        Stage preview = new Stage(); preview.initOwner(owner); preview.setTitle(name(message));
+        StackPane pane = new StackPane(own.create(message)); pane.setPadding(new Insets(16));
+        preview.setScene(new Scene(pane, 400, 480)); previews.add(preview);
+        preview.setOnHidden(hidden -> { previews.remove(preview); own.dispose(); }); preview.show();
     }
 
     private void imageFailed(VBox box, ChatMessage message) {
@@ -159,7 +174,8 @@ public final class MediaBubbles {
         box.getChildren().addAll(title, length);
     }
 
-    private Node saveRow(ChatMessage message) {
+    /** The "Lưu về máy" button with its status line; shared with the group file list. */
+    Node saveRow(ChatMessage message) {
         Button save = new Button("Lưu về máy"); save.getStyleClass().add("media-action"); save.setUserData("save");
         Label status = new Label(); status.getStyleClass().add("muted"); status.setWrapText(true); status.setMaxWidth(310);
         // An empty label would still reserve a line below every attachment.

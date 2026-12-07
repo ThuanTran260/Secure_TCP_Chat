@@ -22,7 +22,6 @@
 .profile-status { -fx-font-size: 11px; -fx-text-fill: #2baf68; }
 .round-button { -fx-background-color: #edf4ff; -fx-text-fill: #0068ff; -fx-font-size: 23px; -fx-padding: 1 9; -fx-background-radius: 20; }
 .sidebar-section { -fx-text-fill: #8996a8; -fx-font-size: 11px; -fx-font-weight: bold; -fx-padding: 22 20 10 20; }
-.sidebar-footer { -fx-padding: 16 20; -fx-font-size: 11px; -fx-text-fill: #8c99aa; }
 .conversation-list { -fx-background-color: white; -fx-padding: 0; -fx-border-width: 0; }
 .conversation-list .list-cell { -fx-background-color: white; -fx-padding: 15 16; -fx-border-width: 0; }
 .conversation-list .list-cell:hover { -fx-background-color: #f4f7fc; }
@@ -34,7 +33,6 @@
 .unread-badge { -fx-background-color: #ef5a6f; -fx-background-radius: 12; -fx-text-fill: white; -fx-padding: 2 6; -fx-font-size: 10px; -fx-font-weight: bold; }
 .chat-header { -fx-padding: 18 24; -fx-background-color: white; -fx-border-color: transparent transparent #dde3eb transparent; }
 .chat-title { -fx-font-size: 17px; -fx-font-weight: bold; }
-.tls-badge { -fx-background-color: #ecf8f0; -fx-text-fill: #23a460; -fx-padding: 5 9; -fx-background-radius: 6; -fx-font-size: 10px; -fx-font-weight: bold; }
 .connection-banner { -fx-background-color: #fff0e7; -fx-text-fill: #b85d27; -fx-padding: 10 24; }
 .message-scroll, .message-scroll > .viewport { -fx-background-color: #eef0f1; -fx-border-width: 0; }
 .message-scroll { -fx-padding: 0; }
@@ -63,3 +61,28 @@
 .media-play { -fx-background-color: #0068ff; -fx-text-fill: white; -fx-background-radius: 20; -fx-padding: 7 11; }
 .attachment-title { -fx-font-weight: bold; -fx-font-size: 13px; }
 .upload-pending { -fx-background-color: #e5efff; -fx-background-radius: 10; -fx-text-fill: #8194af; -fx-padding: 12 16; }
+.small-button { -fx-background-color: #edf4ff; -fx-text-fill: #0068ff; -fx-font-size: 12px; -fx-font-weight: bold; -fx-padding: 6 10; }
+.small-button:disabled { -fx-background-color: #f1f3f6; -fx-text-fill: #8c99aa; -fx-opacity: 1; }
+.small-button.accept-button { -fx-background-color: #0068ff; -fx-text-fill: white; }
+.small-button.decline-button { -fx-background-color: #f1f3f6; -fx-text-fill: #52627a; }
+.small-button.accept-button:disabled, .small-button.decline-button:disabled { -fx-background-color: #f1f3f6; -fx-text-fill: #8c99aa; }
+.request-row { -fx-padding: 6 16; }
+.request-scroll { -fx-background-color: white; -fx-padding: 0; -fx-border-width: 0; }
+.request-scroll > .viewport { -fx-background-color: white; }
+.friend-row { -fx-padding: 4 2; }
+.chat-notice { -fx-background-color: #fff6e5; -fx-text-fill: #8a5a00; -fx-padding: 9 24; -fx-border-color: #f3dfb4 transparent transparent transparent; }
+.group-notice-row { -fx-padding: 4 0; }
+.group-notice { -fx-text-fill: #8d9bab; -fx-font-size: 12px; -fx-text-alignment: center; }
+.owner-badge { -fx-background-color: #fff3d6; -fx-text-fill: #9a6a00; -fx-padding: 3 8; -fx-background-radius: 10; -fx-font-size: 11px; -fx-font-weight: bold; }
+.small-button.danger-button { -fx-background-color: #fdecec; -fx-text-fill: #d93025; }
+.small-button.danger-button:disabled { -fx-background-color: #f1f3f6; -fx-text-fill: #8c99aa; }
+.media-tile { -fx-background-color: #eef1f5; -fx-background-radius: 8; }
+.media-tile-label { -fx-text-fill: #8d9bab; -fx-font-size: 22px; }
+.file-icon { -fx-font-size: 22px; }
+.header-info-button { -fx-background-color: transparent; -fx-text-fill: #52627a; -fx-font-size: 18px; -fx-cursor: hand; }
+.header-info-button:hover { -fx-background-color: #edf4ff; -fx-text-fill: #0068ff; -fx-background-radius: 16; }
+.profile-window, .profile-window > .viewport { -fx-background-color: white; -fx-padding: 0; }
+.profile-cover { -fx-background-color: linear-gradient(to bottom right, #9cc3ff, #0068ff); }
+.profile-avatar-ring { -fx-background-color: white; -fx-background-radius: 60; -fx-padding: 4; }
+.profile-section { -fx-padding: 14 20; -fx-border-color: #eef1f4 transparent transparent transparent; }
+.profile-heading { -fx-font-size: 14px; -fx-font-weight: bold; }

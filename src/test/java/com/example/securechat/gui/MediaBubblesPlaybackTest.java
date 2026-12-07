@@ -38,6 +38,8 @@ class MediaBubblesPlaybackTest {
 
     @BeforeAll static void setUp() throws Exception {
         try { Platform.startup(() -> {}); } catch (IllegalStateException alreadyStarted) { }
+        // Closing the last preview window must not shut the shared toolkit down for the tests that follow.
+        runFx(() -> Platform.setImplicitExit(false));
         video = MediaFixtures.mp4(dir, true, true, 3);
         audio = MediaFixtures.mp4(dir, false, true, 2);
     }
@@ -86,6 +88,19 @@ class MediaBubblesPlaybackTest {
         waitFor(() -> !noThread("media-decode"), 3_000);
         runFx(bubbles::dispose);
         waitFor(() -> noThread("media-decode"), 2_000);
+    }
+
+    @Test @Timeout(30) void closingAPreviewWindowStopsItsPlayer() throws Exception {
+        String title = "preview-" + UUID.randomUUID() + ".mp4";
+        ChatMessage message = cachedMessage("video", title, video);
+        runFx(() -> bubbles.preview(message));
+        javafx.stage.Window window = fx(() -> javafx.stage.Window.getWindows().stream().filter(w -> w instanceof javafx.stage.Stage stage && title.equals(stage.getTitle())).findFirst().orElseThrow());
+        Node root = fx(() -> window.getScene().getRoot());
+        waitForControls(root);
+        runFx(() -> playButton(root).fire());
+        waitFor(() -> !noThread("media-decode"), 3_000);
+        runFx(window::hide); // the parent bubbles stay alive: only this window's player must go
+        waitFor(() -> noThread("media-decode"), 3_000);
     }
 
     @Test @Timeout(20) void unplayableVideoOffersSaving() throws Exception {
@@ -381,11 +396,16 @@ class MediaBubblesPlaybackTest {
     }
 
     private Node bubble(String kind, String name, Path content) throws Exception {
+        ChatMessage message = cachedMessage(kind, name, content);
+        return fx(() -> bubbles.create(message));
+    }
+
+    private ChatMessage cachedMessage(String kind, String name, Path content) throws Exception {
         String id = UUID.randomUUID().toString();
         Path cached = cache.pathFor(id, name);
         Files.createDirectories(cached.getParent()); Files.copy(content, cached);
         ChatMessage message = ChatMessage.fileStart(id, "lobby", name, "application/octet-stream", Files.size(cached), kind);
-        return fx(() -> bubbles.create(message));
+        return message;
     }
 
     private static void waitForControls(Node bubble) throws InterruptedException {
@@ -398,7 +418,7 @@ class MediaBubblesPlaybackTest {
     private static List<String> buttonTexts(Node bubble) { return fx(() -> find(bubble, Button.class).stream().map(Button::getText).toList()); }
     private static long saveButtonCount(Node bubble) { return buttonTexts(bubble).stream().filter("Lưu về máy"::equals).count(); }
     private static List<String> texts(Node bubble) { return fx(() -> find(bubble, Label.class).stream().map(Label::getText).toList()); }
-    private static <T> List<T> find(Node root, Class<T> type) {
+    static <T> List<T> find(Node root, Class<T> type) {
         List<T> found = new ArrayList<>();
         if (type.isInstance(root)) found.add(type.cast(root));
         if (root instanceof Parent parent && !(root instanceof javafx.scene.control.Control)) parent.getChildrenUnmodifiable().forEach(child -> found.addAll(find(child, type)));

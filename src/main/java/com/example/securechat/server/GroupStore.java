@@ -4,21 +4,29 @@ import com.example.securechat.model.ConversationIds;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
-/** Persists group membership as one atomically replaced JSON document. */
+/**
+ * Persists groups (name, owner and members in join order) as one atomically replaced JSON document.
+ * The store only keeps the data valid; who may change a group is decided by the callers.
+ */
 public final class GroupStore {
-    public record Group(String id, String name, List<String> members) {
-        public Group { members = List.copyOf(members); }
+    /** Members are in join order; a missing or foreign {@code owner} falls back to the first member. */
+    public record Group(String id, String name, List<String> members, String owner) {
+        public Group {
+            members = List.copyOf(members);
+            if (owner == null || !members.contains(owner)) owner = members.isEmpty() ? null : members.get(0);
+        }
     }
     private static final ObjectMapper JSON = new ObjectMapper();
+    private static final int MAX_NAME_LENGTH = 50;
     private final Path file;
     private final Map<String, Group> groups = new LinkedHashMap<>();
 
@@ -34,31 +42,83 @@ public final class GroupStore {
         }
     }
 
-    public synchronized Group create(String name, List<String> members) throws IOException {
-        if (name == null || name.isBlank() || name.length() > 50 || members == null || members.isEmpty()) {
-            throw new IllegalArgumentException("Invalid group");
+    /** Creates a group owned by {@code owner}; members are the owner followed by {@code invited}, distinct, in order. */
+    public synchronized Group create(String name, String owner, List<String> invited) throws IOException {
+        String trimmed = validName(name);
+        if (owner == null || owner.isBlank() || invited == null) throw new IllegalArgumentException("Invalid group");
+        LinkedHashSet<String> members = new LinkedHashSet<>();
+        members.add(owner);
+        members.addAll(invited);
+        if (members.size() < 2) throw new IllegalArgumentException("A group needs at least one invited member");
+        Group group = new Group(ConversationIds.newGroupId(), trimmed, List.copyOf(members), owner);
+        return commit(group);
+    }
+
+    /** Appends the usernames that are not members yet; fails when none is new. */
+    public synchronized Group addMembers(String id, List<String> usernames) throws IOException {
+        Group group = existing(id);
+        LinkedHashSet<String> members = new LinkedHashSet<>(group.members());
+        if (usernames != null) members.addAll(usernames);
+        if (members.size() == group.members().size()) throw new IllegalArgumentException("No new member");
+        return commit(new Group(group.id(), group.name(), List.copyOf(members), group.owner()));
+    }
+
+    /**
+     * Removes a member. When the owner goes, the next member in join order owns the group; when nobody is
+     * left the group is deleted and the result is empty.
+     */
+    public synchronized Optional<Group> removeMember(String id, String username) throws IOException {
+        Group group = existing(id);
+        if (!group.members().contains(username)) throw new IllegalArgumentException("Not a member");
+        List<String> members = new ArrayList<>(group.members());
+        members.remove(username);
+        if (members.isEmpty()) {
+            Map<String, Group> before = new LinkedHashMap<>(groups);
+            groups.remove(id);
+            save(before);
+            return Optional.empty();
         }
-        Group group = new Group(ConversationIds.newGroupId(), name.trim(), members.stream().distinct().sorted().toList());
-        groups.put(group.id(), group);
-        try {
-            Path temporary = Files.createTempFile(file.getParent(), "groups-", ".tmp");
-            try {
-                JSON.writeValue(temporary.toFile(), List.copyOf(groups.values()));
-                try {
-                    Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-                } catch (AtomicMoveNotSupportedException e) {
-                    Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
-                }
-            } finally { Files.deleteIfExists(temporary); }
-        } catch (IOException e) {
-            groups.remove(group.id());
-            throw e;
-        }
-        return group;
+        // An owner that is no longer a member makes the compact constructor pick the first remaining member.
+        return Optional.of(commit(new Group(group.id(), group.name(), members, group.owner())));
+    }
+
+    public synchronized Group rename(String id, String name) throws IOException {
+        Group group = existing(id);
+        return commit(new Group(group.id(), validName(name), group.members(), group.owner()));
     }
 
     public synchronized Optional<Group> find(String id) { return Optional.ofNullable(groups.get(id)); }
     public synchronized List<Group> groupsOf(String username) {
         return groups.values().stream().filter(g -> g.members().contains(username)).toList();
+    }
+
+    private static String validName(String name) {
+        String trimmed = name == null ? "" : name.trim();
+        if (trimmed.isEmpty() || trimmed.length() > MAX_NAME_LENGTH) throw new IllegalArgumentException("Invalid group name");
+        return trimmed;
+    }
+
+    private Group existing(String id) {
+        Group group = groups.get(id);
+        if (group == null) throw new IllegalArgumentException("Unknown group");
+        return group;
+    }
+
+    /** Stores {@code group} (new or replacing the same id) and persists; the map is restored if the write fails. */
+    private Group commit(Group group) throws IOException {
+        Map<String, Group> before = new LinkedHashMap<>(groups);
+        groups.put(group.id(), group);
+        save(before);
+        return group;
+    }
+
+    private void save(Map<String, Group> before) throws IOException {
+        try {
+            JsonFiles.writeAtomically(file, "groups-", List.copyOf(groups.values()));
+        } catch (IOException e) {
+            groups.clear();
+            groups.putAll(before);
+            throw e;
+        }
     }
 }

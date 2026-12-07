@@ -4,7 +4,9 @@ import com.example.securechat.client.ChatClient;
 import com.example.securechat.model.ConversationIds;
 import java.io.IOException;
 import java.nio.file.*;
+import java.util.ArrayDeque;
 import java.util.Objects;
+import java.util.Queue;
 import java.util.concurrent.*;
 
 /** Coalesces downloads and exposes only complete files, never partial media. */
@@ -12,7 +14,15 @@ public final class MediaCache {
     private static final ExecutorService IO = Executors.newCachedThreadPool(r -> {
         Thread thread = new Thread(r, "media-cache"); thread.setDaemon(true); return thread;
     });
+    /** One thread, so that transfers are requested in the order the files were asked for. */
+    private static final ExecutorService ORDER = Executors.newSingleThreadExecutor(r -> {
+        Thread thread = new Thread(r, "media-cache-queue"); thread.setDaemon(true); return thread;
+    });
+    /** The server sends only a few files at once and refuses the overflow, so the rest wait here. */
+    private static final int MAX_IN_FLIGHT = 4;
     private final Path root;
+    private final Queue<Runnable> waiting = new ArrayDeque<>(); // guarded by this, like inFlight
+    private int inFlight;
     private final ConcurrentHashMap<String, CompletableFuture<Path>> downloads = new ConcurrentHashMap<>();
 
     public MediaCache(Path root) { this.root = Objects.requireNonNull(root).toAbsolutePath().normalize(); }
@@ -30,26 +40,46 @@ public final class MediaCache {
 
     public CompletableFuture<Path> get(ChatClient client, String fileId, String fileName) {
         Path target = pathFor(fileId, fileName);
-        CompletableFuture<Path> result = downloads.computeIfAbsent(fileId, unused ->
-                CompletableFuture.supplyAsync(() -> {
-                    try {
-                        Files.createDirectories(root);
-                        return Files.isRegularFile(target);
-                    } catch (IOException e) { throw new CompletionException(e); }
-                }, IO).thenCompose(exists -> {
-                    if (exists) return CompletableFuture.completedFuture(target);
-                    Path part = target.resolveSibling(target.getFileName() + "." + java.util.UUID.randomUUID() + ".part");
-                    return client.download(fileId, part).thenApplyAsync(downloaded -> {
-                        try {
-                            try { Files.move(downloaded, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING); }
-                            catch (AtomicMoveNotSupportedException e) { Files.move(downloaded, target, StandardCopyOption.REPLACE_EXISTING); }
-                            return target;
-                        } catch (IOException e) { throw new CompletionException(e); }
-                    }, IO).whenCompleteAsync((path, error) -> {
-                        if (error != null) try { Files.deleteIfExists(part); } catch (IOException ignored) { }
-                    }, IO);
-                }));
+        CompletableFuture<Path> result = downloads.computeIfAbsent(fileId, unused -> {
+            CompletableFuture<Path> file = new CompletableFuture<>();
+            ORDER.execute(() -> {
+                try {
+                    Files.createDirectories(root);
+                    // A file already on disk needs no transfer slot.
+                    if (Files.isRegularFile(target)) file.complete(target);
+                    else enqueue(() -> download(client, fileId, target).whenComplete((path, error) -> {
+                        transferFinished();
+                        if (error != null) file.completeExceptionally(error); else file.complete(path);
+                    }));
+                } catch (IOException | RuntimeException e) { file.completeExceptionally(e); }
+            });
+            return file;
+        });
         result.whenComplete((path, error) -> { if (error != null) downloads.remove(fileId, result); });
         return result;
+    }
+
+    private synchronized void enqueue(Runnable transfer) {
+        if (inFlight == MAX_IN_FLIGHT) waiting.add(transfer);
+        else { inFlight++; ORDER.execute(transfer); }
+    }
+
+    /** Hands the slot to the longest waiting transfer. */
+    private synchronized void transferFinished() {
+        Runnable next = waiting.poll();
+        if (next == null) inFlight--; else ORDER.execute(next);
+    }
+
+    private static CompletableFuture<Path> download(ChatClient client, String fileId, Path target) {
+        Path part = target.resolveSibling(target.getFileName() + "." + java.util.UUID.randomUUID() + ".part");
+        return client.download(fileId, part).thenApplyAsync(downloaded -> {
+            try {
+                try { Files.move(downloaded, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING); }
+                catch (AtomicMoveNotSupportedException e) { Files.move(downloaded, target, StandardCopyOption.REPLACE_EXISTING); }
+                return target;
+            } catch (IOException e) { throw new CompletionException(e); }
+        }, IO).whenCompleteAsync((path, error) -> {
+            if (error != null) try { Files.deleteIfExists(part); } catch (IOException ignored) { }
+        }, IO);
     }
 }

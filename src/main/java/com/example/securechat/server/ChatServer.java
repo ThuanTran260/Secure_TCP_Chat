@@ -13,6 +13,7 @@ import java.net.Socket;
 import java.time.Duration;
 import java.time.Clock;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -48,8 +49,11 @@ public final class ChatServer {
     private final Clock clock;
     private final HistoryStore history;
     private final GroupStore groups;
+    private final ProfileStore profiles;
+    private final FriendStore friends;
     private final FileStore files;
     private final FileTransfers fileTransfers;
+    private final GroupCommands groupCommands = new GroupCommands(this);
     private final ClientRegistry registry = new ClientRegistry();
     private final AtomicInteger nextId = new AtomicInteger(1);
 
@@ -75,11 +79,27 @@ public final class ChatServer {
         try {
             history = new HistoryStore(options.dataDir().resolve("history"));
             groups = new GroupStore(options.dataDir().resolve("groups.json"));
+            profiles = new ProfileStore(options.dataDir().resolve("profiles.json"));
+            friends = new FriendStore(options.dataDir().resolve("friends.json"));
             files = new FileStore(options.dataDir().resolve("files"));
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot open server data directory", e);
         }
         fileTransfers = new FileTransfers(this);
+    }
+
+    /**
+     * Makes every pair of the given accounts friends; names that are not registered users are skipped.
+     * Idempotent, and meant to run before {@link #start()} so no client sees a half-seeded state.
+     * It would restore removed friendships, so {@link ServerMain} runs it once per data directory.
+     */
+    public void seedFriends(List<String> usernames) throws IOException {
+        List<String> existing = usernames.stream().distinct().filter(users::exists).toList();
+        for (int i = 0; i < existing.size(); i++) {
+            for (int j = i + 1; j < existing.size(); j++) {
+                friends.makeFriends(existing.get(i), existing.get(j));
+            }
+        }
     }
 
     /** Binds 0.0.0.0:port, starts accepting on a background thread and returns the actual port. */
@@ -159,11 +179,23 @@ public final class ChatServer {
     Clock clock() { return clock; }
     HistoryStore history() { return history; }
     GroupStore groups() { return groups; }
+    ProfileStore profiles() { return profiles; }
+    FriendStore friends() { return friends; }
     FileStore files() { return files; }
     FileTransfers fileTransfers() { return fileTransfers; }
+    GroupCommands groupCommands() { return groupCommands; }
 
+    /**
+     * Read ACL (history, file lists and downloads). An avatar is readable by any authenticated user, an
+     * album by its owner and the owner's friends; who may upload to either is decided separately in
+     * {@link FileTransfers}, so this never widens a send path.
+     */
     boolean canAccess(String username, String conversationId) {
-        if (ConversationIds.isLobby(conversationId)) return true;
+        if (ConversationIds.isLobby(conversationId) || ConversationIds.isAvatar(conversationId)) return true;
+        if (ConversationIds.isAlbum(conversationId)) {
+            String owner = ConversationIds.albumOwner(conversationId);
+            return owner.equals(username) || friends.areFriends(username, owner);
+        }
         if (ConversationIds.isDm(conversationId)) {
             List<String> members = ConversationIds.dmMembers(conversationId);
             return members.contains(username) && members.stream().allMatch(users::exists);
@@ -177,6 +209,38 @@ public final class ChatServer {
                 || ConversationIds.isGroup(conversationId))) return "UNKNOWN_CONVERSATION";
         if (ConversationIds.isGroup(conversationId) && groups.find(conversationId).isEmpty()) return "UNKNOWN_CONVERSATION";
         return canAccess(username, conversationId) ? null : "NOT_MEMBER";
+    }
+
+    /**
+     * Like {@link #conversationError} but for sending into the conversation (a chat message or a
+     * file upload): a direct conversation additionally requires the two members to be friends.
+     * Reading history and downloading files keep using {@link #conversationError} / {@link #canAccess}.
+     */
+    String sendError(String username, String conversationId) {
+        String error = conversationError(username, conversationId);
+        if (error != null) return error;
+        if (ConversationIds.isDm(conversationId)) {
+            for (String member : ConversationIds.dmMembers(conversationId)) {
+                String other = UserStore.normalize(member);
+                if (!other.equals(username) && !friends.areFriends(username, other)) return "NOT_FRIENDS";
+            }
+        }
+        return null;
+    }
+
+    /** Queues the message for the user if they are online; a session with a full queue is dropped. */
+    void sendToUser(String username, ChatMessage message) {
+        if (stopped) return;
+        registry.sessionOf(username).ifPresent(session -> {
+            if (!session.enqueue(JsonCodec.encode(message))) removeClient(session.id(), REASON_SEND_QUEUE_FULL);
+        });
+    }
+
+    /** One {@code friend} line describing {@code other} (with their profile) as seen by the receiving user. */
+    ChatMessage friendLine(String other, FriendStore.Relation relation) {
+        ProfileStore.Profile profile = profiles.get(other);
+        return ChatMessage.friend(other, profile.displayName(), profile.avatarFileId(),
+                relation.name().toLowerCase(Locale.ROOT));
     }
 
     void deliver(String conversationId, String line) {

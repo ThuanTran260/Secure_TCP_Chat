@@ -22,7 +22,29 @@ public enum MessageType {
     FILE_START("file_start"),
     FILE_CHUNK("file_chunk"),
     FILE_END("file_end"),
-    FILE_GET("file_get");
+    FILE_GET("file_get"),
+    USER_SEARCH("user_search"),
+    SEARCH_RESULT("search_result"),
+    SEARCH_END("search_end"),
+    FRIEND_REQUEST("friend_request"),
+    FRIEND_RESPONSE("friend_response"),
+    FRIEND_REMOVE("friend_remove"),
+    FRIEND("friend"),
+    FRIEND_LIST_END("friend_list_end"),
+    PROFILE_UPDATE("profile_update"),
+    PROFILE("profile"),
+    PROFILE_REQUEST("profile_request"),
+    PROFILE_INFO("profile_info"),
+    GROUP_ADD("group_add"),
+    GROUP_REMOVE("group_remove"),
+    GROUP_LEAVE("group_leave"),
+    GROUP_RENAME("group_rename"),
+    GROUP_NOTICE("group_notice"),
+    FILE_LIST_REQUEST("file_list_request"),
+    FILE_INFO("file_info"),
+    FILE_LIST_END("file_list_end"),
+    FILE_DELETE("file_delete"),
+    FILE_DELETED("file_deleted");
 
     private final String value;
 

@@ -3,12 +3,17 @@ package com.example.securechat.client;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.example.securechat.common.Protocol;
+import com.example.securechat.model.ChatMessage;
+import com.example.securechat.server.FriendStore;
 import com.example.securechat.testsupport.ChatPeers;
 import com.example.securechat.testsupport.ControlledTlsServer;
+import com.example.securechat.testsupport.TestPng;
 import com.example.securechat.testsupport.TestTls;
 import java.io.RandomAccessFile;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Random;
 import java.util.UUID;
 import java.util.concurrent.ExecutionException;
@@ -24,7 +29,7 @@ class ChatClientExtTest {
     @TempDir Path dir;
 
     @Test void sendToDmDelivered() throws Exception {
-        try (ChatPeers env = new ChatPeers(dir.resolve("data"))) {
+        try (ChatPeers env = ChatPeers.withFriends(dir.resolve("data"), "an", "binh")) {
             var an = env.login("an");
             var binh = env.login("binh");
             an.client.sendTo("dm:an:binh", "Riêng tư");
@@ -35,7 +40,7 @@ class ChatClientExtTest {
     }
 
     @Test void uploadAndDownloadMatchesBytes() throws Exception {
-        try (ChatPeers env = new ChatPeers(dir.resolve("data"))) {
+        try (ChatPeers env = ChatPeers.withFriends(dir.resolve("data"), "an", "binh")) {
             var an = env.login("an");
             var binh = env.login("binh");
             byte[] bytes = new byte[300_000];
@@ -73,6 +78,17 @@ class ChatClientExtTest {
             assertEquals("File vượt quá 25 MB", error.getMessage());
             peer.client.send("Vẫn chat được");
             assertEquals("Vẫn chat được", peer.awaitType("message").getContent());
+        }
+    }
+
+    @Test void uploadWithoutConversationRejectedLocally() throws Exception {
+        try (ChatPeers env = new ChatPeers(dir.resolve("data"))) {
+            var an = env.login("an");
+            var chi = env.login("chi");
+            Path source = Files.write(dir.resolve("private.txt"), new byte[] {1, 2, 3});
+            var error = assertThrows(NullPointerException.class, () -> an.client.uploadFile(null, source, "file"));
+            assertEquals("conversationId is required; pass \"lobby\" to upload there", error.getMessage());
+            chi.assertNoMessage(m -> "message".equals(m.getType()));
         }
     }
 
@@ -116,7 +132,7 @@ class ChatClientExtTest {
     }
 
     @Test void unauthorizedDownloadFailsAndDeletesPartialTarget() throws Exception {
-        try (ChatPeers env = new ChatPeers(dir.resolve("data"))) {
+        try (ChatPeers env = ChatPeers.withFriends(dir.resolve("data"), "an", "binh")) {
             var an = env.login("an");
             var chi = env.login("chi");
             Path source = Files.write(dir.resolve("private.txt"), new byte[] {1, 2, 3});
@@ -132,7 +148,7 @@ class ChatClientExtTest {
     }
 
     @Test void simultaneousUploadsFromOneClientRemainSeparate() throws Exception {
-        try (ChatPeers env = new ChatPeers(dir.resolve("data"))) {
+        try (ChatPeers env = ChatPeers.withFriends(dir.resolve("data"), "an", "binh")) {
             var an = env.login("an");
             var binh = env.login("binh");
             byte[] bytes = new byte[100_000];
@@ -174,10 +190,264 @@ class ChatClientExtTest {
         }
     }
 
+    @Test void searchUsersDeliversResultsThenEnd() throws Exception {
+        try (ChatPeers env = new ChatPeers(dir.resolve("data"))) {
+            var an = env.login("an");
+            an.client.searchUsers("binh");
+            var hit = an.awaitType("search_result");
+            assertEquals("binh", hit.getUsername());
+            assertEquals("none", hit.getRelation());
+            assertEquals("binh", an.awaitType("search_end").getQuery());
+        }
+    }
+
+    @Test void friendRequestAndAcceptRoundTrip() throws Exception {
+        try (ChatPeers env = new ChatPeers(dir.resolve("data"))) {
+            var an = env.login("an");
+            var binh = env.login("binh");
+            an.client.sendFriendRequest("binh");
+            var incoming = binh.await(m -> "friend".equals(m.getType()) && "an".equals(m.getUsername()));
+            assertEquals("incoming", incoming.getRelation());
+            var outgoing = an.await(m -> "friend".equals(m.getType()) && "binh".equals(m.getUsername()));
+            assertEquals("outgoing", outgoing.getRelation());
+
+            binh.client.respondFriendRequest("an", true);
+            assertEquals("friends", an.await(m -> "friend".equals(m.getType())
+                    && "binh".equals(m.getUsername()) && "friends".equals(m.getRelation())).getRelation());
+            assertEquals("friends", binh.await(m -> "friend".equals(m.getType())
+                    && "an".equals(m.getUsername()) && "friends".equals(m.getRelation())).getRelation());
+            // Friendship now lets a direct message through.
+            an.client.sendTo("dm:an:binh", "Xin chào");
+            assertEquals("Xin chào", binh.awaitType("message").getContent());
+        }
+    }
+
+    @Test void uploadAvatarAndUpdateProfileReachFriendWhoCanDownload() throws Exception {
+        try (ChatPeers env = ChatPeers.withFriends(dir.resolve("data"), "an", "binh")) {
+            var an = env.login("an");
+            var binh = env.login("binh");
+            byte[] png = TestPng.bytes(4_000);
+            Path source = Files.write(dir.resolve("avatar.png"), png);
+            String fileId = an.client.uploadAvatar(source);
+            assertTrue(com.example.securechat.model.ConversationIds.isValidFileId(fileId));
+            an.client.updateProfile("An Nguyễn", fileId);
+            var profile = binh.await(m -> "profile".equals(m.getType()) && "an".equals(m.getUsername()));
+            assertEquals("An Nguyễn", profile.getDisplayName());
+            assertEquals(fileId, profile.getAvatarFileId());
+            Path output = dir.resolve("friend-avatar.png");
+            assertEquals(output, binh.client.download(fileId, output).get(10, TimeUnit.SECONDS));
+            assertArrayEquals(png, Files.readAllBytes(output));
+        }
+    }
+
+    @Test void registeredUserCanUploadAvatarAndUpdateProfileInTheSameSession() throws Exception {
+        try (ChatPeers env = new ChatPeers(dir.resolve("data"))) {
+            var dung = env.register("dung", "Dung@123");
+            Path source = Files.write(dir.resolve("dung.png"), TestPng.bytes(4_000));
+            String fileId = dung.client.uploadAvatar(source);
+            dung.client.updateProfile("Dũng", fileId);
+            var own = dung.await(m -> "profile".equals(m.getType()) && "dung".equals(m.getUsername())
+                    && "Dũng".equals(m.getDisplayName()));
+            assertEquals(fileId, own.getAvatarFileId());
+        }
+    }
+
+    @Test void uploadAvatarRejectsOversizedFileLocally() throws Exception {
+        Path large = Files.write(dir.resolve("big.png"), new byte[262_144 + 1]);
+        try (ChatPeers env = new ChatPeers(dir.resolve("data"))) {
+            var an = env.login("an");
+            assertThrows(IllegalArgumentException.class, () -> an.client.uploadAvatar(large));
+            // Nothing was sent, so the connection still works and no avatar_too_large came back.
+            an.client.sendTo("lobby", "vẫn kết nối");
+            assertEquals("vẫn kết nối", an.awaitType("message").getContent());
+        }
+    }
+
+    @Test void avatarKindIsRejectedOutsideAnAvatarConversation() throws Exception {
+        Path file = Files.write(dir.resolve("a.png"), new byte[] {1, 2, 3});
+        try (ChatPeers env = new ChatPeers(dir.resolve("data"))) {
+            var an = env.login("an");
+            assertThrows(IllegalArgumentException.class, () -> an.client.uploadFile("lobby", file, "avatar"));
+        }
+    }
+
     @Test void registerWaitsForRegisterResult() throws Exception {
         try (ControlledTlsServer server = new ControlledTlsServer(); ChatClient client = new ChatClient(TestTls.client())) {
             client.connect("localhost", server.port(), Protocol.CONNECT_TIMEOUT_MS);
             assertTrue(client.register("dung", "Dung@123".toCharArray()).getSuccess());
+        }
+    }
+
+    /** Starts a server whose friends.json makes each consecutive pair of names friends. */
+    private ChatPeers peersWithFriendPairs(String... pairs) throws Exception {
+        Path data = dir.resolve("data");
+        FriendStore store = new FriendStore(data.resolve("friends.json"));
+        for (int i = 0; i < pairs.length; i += 2) store.makeFriends(pairs[i], pairs[i + 1]);
+        return new ChatPeers(data);
+    }
+
+    @Test void removeFriendEndsDm() throws Exception {
+        try (ChatPeers env = peersWithFriendPairs("an", "binh")) {
+            var an = env.login("an");
+            var binh = env.login("binh");
+            an.client.removeFriend("binh");
+            an.await(m -> "friend".equals(m.getType()) && "binh".equals(m.getUsername())
+                    && "none".equals(m.getRelation()));
+            binh.await(m -> "friend".equals(m.getType()) && "an".equals(m.getUsername())
+                    && "none".equals(m.getRelation()));
+            an.client.sendTo("dm:an:binh", "Còn đó không?");
+            assertEquals("NOT_FRIENDS", an.awaitType("error").getContent());
+        }
+    }
+
+    @Test void addGroupMembersReachesEveryMember() throws Exception {
+        try (ChatPeers env = peersWithFriendPairs("an", "binh", "an", "chi")) {
+            var an = env.login("an");
+            var binh = env.login("binh");
+            var chi = env.login("chi");
+            an.client.createGroup("Nhóm ba người", List.of("binh"));
+            String groupId = an.awaitType("group_info").getTo();
+            binh.await(m -> "group_info".equals(m.getType()) && groupId.equals(m.getTo()));
+            an.client.addGroupMembers(groupId, List.of("chi"));
+            for (var peer : List.of(an, binh, chi)) {
+                var info = peer.await(m -> "group_info".equals(m.getType()) && groupId.equals(m.getTo())
+                        && m.getMembers().contains("chi"));
+                assertEquals(List.of("an", "binh", "chi"), info.getMembers());
+                assertEquals("an", info.getOwner());
+            }
+        }
+    }
+
+    @Test void requestFileListReturnsSharedImageThenEnd() throws Exception {
+        try (ChatPeers env = peersWithFriendPairs("an", "binh")) {
+            var an = env.login("an");
+            var binh = env.login("binh");
+            an.client.createGroup("Nhóm ảnh", List.of("binh"));
+            String groupId = an.awaitType("group_info").getTo();
+            Path image = Files.write(dir.resolve("photo.png"), TestPng.bytes(4_000));
+            String fileId = an.client.uploadFile(groupId, image, "image");
+            binh.await(m -> "message".equals(m.getType()) && fileId.equals(m.getFileId()));
+            binh.client.requestFileList(groupId);
+            // Collect every line up to file_list_end so a stray extra file_info cannot be skipped silently.
+            List<ChatMessage> listed = new ArrayList<>();
+            ChatMessage line;
+            while (!"file_list_end".equals((line = binh.await(m -> "file_info".equals(m.getType())
+                    || "file_list_end".equals(m.getType()))).getType())) {
+                listed.add(line);
+            }
+            assertEquals(1, listed.size());
+            assertEquals(fileId, listed.get(0).getFileId());
+            assertEquals("image", listed.get(0).getKind());
+            assertEquals(groupId, listed.get(0).getTo());
+            assertEquals(groupId, line.getTo());
+        }
+    }
+
+    @Test void leaveGroupSendsLeaverGroupInfoWithoutSelf() throws Exception {
+        try (ChatPeers env = peersWithFriendPairs("an", "binh")) {
+            var an = env.login("an");
+            var binh = env.login("binh");
+            an.client.createGroup("Nhóm rời", List.of("binh"));
+            String groupId = binh.await(m -> "group_info".equals(m.getType())).getTo();
+            binh.client.leaveGroup(groupId);
+            var info = binh.await(m -> "group_info".equals(m.getType()) && groupId.equals(m.getTo())
+                    && !m.getMembers().contains("binh"));
+            assertEquals(List.of("an"), info.getMembers());
+            assertEquals("an", info.getOwner());
+        }
+    }
+
+    @Test void removeAndRenameGroupReachServer() throws Exception {
+        try (ChatPeers env = peersWithFriendPairs("an", "binh")) {
+            var an = env.login("an");
+            var binh = env.login("binh");
+            an.client.createGroup("Nhóm cũ", List.of("binh"));
+            String groupId = binh.await(m -> "group_info".equals(m.getType())).getTo();
+            an.client.renameGroup(groupId, "Nhóm mới");
+            assertEquals("Nhóm mới", binh.await(m -> "group_info".equals(m.getType())
+                    && "Nhóm mới".equals(m.getGroupName())).getGroupName());
+            an.client.removeGroupMember(groupId, "binh");
+            // The removed member gets one last group_info that no longer lists them.
+            var info = binh.await(m -> "group_info".equals(m.getType()) && groupId.equals(m.getTo())
+                    && !m.getMembers().contains("binh"));
+            assertEquals(List.of("an"), info.getMembers());
+        }
+    }
+
+    @Test void profileRequestRoundTrip() throws Exception {
+        try (ChatPeers env = peersWithFriendPairs("an", "binh")) {
+            var an = env.login("an");
+            var binh = env.login("binh");
+            an.client.updateProfile("An Nguyễn", null, "2004-05-17", "female", "Xin chào", null);
+            an.await(m -> "profile".equals(m.getType()) && "An Nguyễn".equals(m.getDisplayName()));
+            binh.client.requestProfile("an");
+            var info = binh.awaitType("profile_info");
+            assertEquals("an", info.getUsername());
+            assertEquals("An Nguyễn", info.getDisplayName());
+            assertEquals("friends", info.getRelation());
+            assertEquals("2004-05-17", info.getBirthDate());
+            assertEquals("female", info.getGender());
+            assertEquals("Xin chào", info.getBio());
+        }
+    }
+
+    @Test void albumPhotoUploadListAndDelete() throws Exception {
+        try (ChatPeers env = new ChatPeers(dir.resolve("data"))) {
+            var an = env.login("an");
+            Path photo = Files.write(dir.resolve("photo.png"), TestPng.bytes(4_000));
+            String fileId = an.client.uploadAlbumPhoto(photo, "Đà Lạt");
+            an.await(m -> "message".equals(m.getType()) && fileId.equals(m.getFileId()));
+            an.client.requestFileList("album:an");
+            var entry = an.awaitType("file_info");
+            assertEquals(fileId, entry.getFileId());
+            assertEquals("album:an", entry.getTo());
+            assertEquals("image", entry.getKind());
+            assertEquals("Đà Lạt", entry.getCaption());
+            an.awaitType("file_list_end");
+            an.client.deletePhoto(fileId);
+            assertEquals(fileId, an.awaitType("file_deleted").getFileId());
+        }
+    }
+
+    @Test void coverUploadAndProfileUpdate() throws Exception {
+        try (ChatPeers env = peersWithFriendPairs("an", "binh")) {
+            var an = env.login("an");
+            var binh = env.login("binh");
+            Path cover = Files.write(dir.resolve("cover.png"), TestPng.bytes(960, 320, 4_000));
+            String coverId = an.client.uploadCover(cover);
+            an.client.updateProfile(null, null, null, null, null, coverId);
+            var profile = binh.await(m -> "profile".equals(m.getType()) && "an".equals(m.getUsername())
+                    && coverId.equals(m.getCoverFileId()));
+            assertEquals(coverId, profile.getCoverFileId());
+        }
+    }
+
+    @Test void albumPhotoOverTenMegabytesRejectedLocally() throws Exception {
+        Path large = dir.resolve("large.jpg");
+        try (RandomAccessFile file = new RandomAccessFile(large.toFile(), "rw")) {
+            file.setLength(ChatClient.MAX_ALBUM_BYTES + 1L);
+        }
+        try (ChatPeers env = new ChatPeers(dir.resolve("data"))) {
+            var an = env.login("an");
+            var error = assertThrows(IllegalArgumentException.class, () -> an.client.uploadAlbumPhoto(large, null));
+            assertEquals("Ảnh vượt quá 10 MB", error.getMessage());
+            // A sent file_start would be answered with an error before this later line is echoed.
+            an.client.sendTo("lobby", "vẫn kết nối");
+            var next = an.await(m -> "error".equals(m.getType()) || "message".equals(m.getType()));
+            assertEquals("vẫn kết nối", next.getContent());
+        }
+    }
+
+    @Test void coverKindIsRejectedOutsideAnAvatarConversationAndWhenTooLarge() throws Exception {
+        Path small = Files.write(dir.resolve("c.png"), new byte[] {1, 2, 3});
+        Path large = Files.write(dir.resolve("big-cover.png"), new byte[512 * 1024 + 1]);
+        try (ChatPeers env = new ChatPeers(dir.resolve("data"))) {
+            var an = env.login("an");
+            assertThrows(IllegalArgumentException.class, () -> an.client.uploadFile("lobby", small, "cover"));
+            assertThrows(IllegalArgumentException.class, () -> an.client.uploadCover(large));
+            an.client.sendTo("lobby", "vẫn kết nối");
+            var next = an.await(m -> "error".equals(m.getType()) || "message".equals(m.getType()));
+            assertEquals("vẫn kết nối", next.getContent());
         }
     }
 }

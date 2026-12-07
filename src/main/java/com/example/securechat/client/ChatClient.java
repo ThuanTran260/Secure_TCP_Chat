@@ -40,6 +40,13 @@ public final class ChatClient implements AutoCloseable {
 
     static final int LOGIN_TIMEOUT_MS = 10_000;
     private static final long LOCK_WAIT_MS = 1_000;
+    /** Mirrors the server's avatar limit so an oversized image is rejected before any bytes are sent. */
+    static final long MAX_AVATAR_BYTES = 256 * 1024;
+    private static final String AVATAR_KIND = "avatar";
+    public static final String COVER_KIND = "cover";
+    /** Mirror the server's cover and album photo limits. */
+    public static final long MAX_COVER_BYTES = 512 * 1024;
+    public static final long MAX_ALBUM_BYTES = 10 * 1024 * 1024;
 
     private final SSLContext ctx;
     private final ReentrantLock writeLock = new ReentrantLock();
@@ -52,6 +59,7 @@ public final class ChatClient implements AutoCloseable {
     private volatile OutputStream out;
     private volatile LineReader reader;
     private volatile Thread receiveThread;
+    private volatile String username;
 
     public ChatClient(SSLContext ctx) {
         this.ctx = Objects.requireNonNull(ctx, "ctx");
@@ -102,7 +110,9 @@ public final class ChatClient implements AutoCloseable {
     public ChatMessage login(String username, char[] password) throws IOException {
         SSLSocket s = requireSocket();
         writeLine(JsonCodec.encode(ChatMessage.login(username, password)));
-        return awaitResult(s, MessageType.LOGIN_RESULT, "Login timed out");
+        ChatMessage result = awaitResult(s, MessageType.LOGIN_RESULT, "Login timed out");
+        rememberUser(result, username);
+        return result;
     }
 
     /**
@@ -113,7 +123,17 @@ public final class ChatClient implements AutoCloseable {
     public ChatMessage register(String username, char[] password) throws IOException {
         SSLSocket s = requireSocket();
         writeLine(JsonCodec.encode(ChatMessage.register(username, password)));
-        return awaitResult(s, MessageType.REGISTER_RESULT, "Register timed out");
+        ChatMessage result = awaitResult(s, MessageType.REGISTER_RESULT, "Register timed out");
+        rememberUser(result, username);
+        return result;
+    }
+
+    /**
+     * A successful login or registration (the server treats a new account as logged in) records the
+     * identity used for avatar uploads; a failed attempt clears any identity left by an earlier one.
+     */
+    private void rememberUser(ChatMessage result, String username) {
+        this.username = Boolean.TRUE.equals(result.getSuccess()) ? username : null;
     }
 
     /**
@@ -225,8 +245,121 @@ public final class ChatClient implements AutoCloseable {
         writeLine(JsonCodec.encode(ChatMessage.groupCreate(name, members)));
     }
 
+    /** Adds members to a group; every member, including the new ones, then receives {@code group_info}. */
+    public void addGroupMembers(String groupId, List<String> usernames) throws IOException {
+        writeLine(JsonCodec.encode(ChatMessage.groupAdd(groupId, usernames)));
+    }
+
+    /** Removes one member; only the owner may do this. The removed user also receives {@code group_info}. */
+    public void removeGroupMember(String groupId, String username) throws IOException {
+        writeLine(JsonCodec.encode(ChatMessage.groupRemove(groupId, username)));
+    }
+
+    /** Leaves a group; the leaver receives a {@code group_info} that no longer lists them. */
+    public void leaveGroup(String groupId) throws IOException {
+        writeLine(JsonCodec.encode(ChatMessage.groupLeave(groupId)));
+    }
+
+    /** Renames a group; only the owner may do this. */
+    public void renameGroup(String groupId, String name) throws IOException {
+        writeLine(JsonCodec.encode(ChatMessage.groupRename(groupId, name)));
+    }
+
+    /** Asks for the shared files of a conversation; they arrive as {@code file_info} lines then {@code file_list_end}. */
+    public void requestFileList(String conversationId) throws IOException {
+        writeLine(JsonCodec.encode(ChatMessage.fileListRequest(conversationId)));
+    }
+
+    /** Asks the server for users matching {@code query}; hits arrive as {@code search_result} then {@code search_end}. */
+    public void searchUsers(String query) throws IOException {
+        writeLine(JsonCodec.encode(ChatMessage.userSearch(query)));
+    }
+
+    /** Sends a friend request; both sides then receive a {@code friend} line with the new relation. */
+    public void sendFriendRequest(String username) throws IOException {
+        writeLine(JsonCodec.encode(ChatMessage.friendRequest(username)));
+    }
+
+    /** Ends a friendship; both sides then receive a {@code friend} line with relation {@code none}. */
+    public void removeFriend(String username) throws IOException {
+        writeLine(JsonCodec.encode(ChatMessage.friendRemove(username)));
+    }
+
+    /** Accepts or declines the pending request from {@code requester}. */
+    public void respondFriendRequest(String requester, boolean accept) throws IOException {
+        writeLine(JsonCodec.encode(ChatMessage.friendResponse(requester, accept)));
+    }
+
+    /**
+     * Uploads a ready-made avatar image (at most 256 KB) into the logged-in user's own avatar conversation
+     * and returns its file id; pass that id to {@link #updateProfile} to publish it. Returns after
+     * {@code file_end} like {@link #uploadFile}; the server handles this connection's lines in order, so a
+     * profile update sent next is processed after the upload completes.
+     */
+    public String uploadAvatar(Path png) throws IOException {
+        String me = requireUser();
+        if (Files.size(png) > MAX_AVATAR_BYTES) {
+            throw new IllegalArgumentException("Ảnh đại diện vượt quá 256 KB");
+        }
+        return uploadFile(ConversationIds.avatar(me), png, AVATAR_KIND);
+    }
+
+    /** Like {@link #uploadAvatar} for a profile cover: a PNG of at most 512 KB, published with {@link #updateProfile}. */
+    public String uploadCover(Path png) throws IOException {
+        String me = requireUser();
+        if (Files.size(png) > MAX_COVER_BYTES) {
+            throw new IllegalArgumentException("Không thể dùng ảnh này làm ảnh bìa");
+        }
+        return uploadFile(ConversationIds.avatar(me), png, COVER_KIND);
+    }
+
+    /** Posts a photo of at most 10 MB into the logged-in user's album; {@code caption} may be null. */
+    public String uploadAlbumPhoto(Path image, String caption) throws IOException {
+        String me = requireUser();
+        if (Files.size(image) > MAX_ALBUM_BYTES) {
+            throw new IllegalArgumentException("Ảnh vượt quá 10 MB");
+        }
+        return upload(ConversationIds.album(me), image, "image", caption);
+    }
+
+    /** Deletes one photo of the logged-in user's album; the server answers {@code file_deleted}. */
+    public void deletePhoto(String fileId) throws IOException {
+        writeLine(JsonCodec.encode(ChatMessage.fileDelete(fileId)));
+    }
+
+    /** Asks for one user's profile page; it arrives as a {@code profile_info} line. */
+    public void requestProfile(String username) throws IOException {
+        writeLine(JsonCodec.encode(ChatMessage.profileRequest(username)));
+    }
+
+    /** Changes the display name and/or avatar; a null argument keeps the current value. */
+    public void updateProfile(String displayName, String avatarFileId) throws IOException {
+        updateProfile(displayName, avatarFileId, null, null, null, null);
+    }
+
+    /** Changes any part of the profile; a null argument keeps the current value, "" clears a detail. */
+    public void updateProfile(String displayName, String avatarFileId, String birthDate, String gender,
+                              String bio, String coverFileId) throws IOException {
+        writeLine(JsonCodec.encode(
+                ChatMessage.profileUpdate(displayName, avatarFileId, birthDate, gender, bio, coverFileId)));
+    }
+
+    private String requireUser() {
+        String me = username;
+        if (me == null) {
+            throw new IllegalStateException("Not logged in");
+        }
+        return me;
+    }
+
     /** Sends chunks on the caller's thread; text sends may continue between chunks. */
     public String uploadFile(String conversationId, Path file, String kind) throws IOException {
+        return upload(conversationId, file, kind, null);
+    }
+
+    private String upload(String conversationId, Path file, String kind, String caption) throws IOException {
+        // The server reads a missing conversation as the lobby, which would publish the file to everyone.
+        Objects.requireNonNull(conversationId, "conversationId is required; pass \"lobby\" to upload there");
         long size = Files.size(file);
         if (size > Protocol.MAX_FILE_BYTES) {
             throw new IllegalArgumentException("File vượt quá 25 MB");
@@ -234,7 +367,11 @@ public final class ChatClient implements AutoCloseable {
         if (size <= 0) {
             throw new IllegalArgumentException("File rỗng");
         }
-        if (!List.of("image", "video", "audio", "file").contains(kind)) {
+        // Avatar and cover kinds are only valid for an avatar conversation; every other kind keeps its old rule.
+        boolean validKind = AVATAR_KIND.equals(kind) || COVER_KIND.equals(kind)
+                ? ConversationIds.isAvatar(conversationId)
+                : List.of("image", "video", "audio", "file").contains(kind);
+        if (!validKind) {
             throw new IllegalArgumentException("Loại file không hợp lệ");
         }
         String fileId = UUID.randomUUID().toString();
@@ -246,7 +383,7 @@ public final class ChatClient implements AutoCloseable {
         boolean started = false;
         boolean ended = false;
         try (InputStream input = Files.newInputStream(file)) {
-            writeLine(JsonCodec.encode(ChatMessage.fileStart(fileId, conversationId, name, mime, size, kind)));
+            writeLine(JsonCodec.encode(ChatMessage.fileStart(fileId, conversationId, name, mime, size, kind, caption)));
             started = true;
             byte[] buffer = new byte[Protocol.FILE_CHUNK_BYTES];
             long total = 0;

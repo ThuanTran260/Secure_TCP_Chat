@@ -15,6 +15,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class ChatServerConversationTest extends ServerFeatureTestSupport {
     @Test void dmReachesOnlyTheTwoMembers() throws Exception {
         RawTlsClient an = loginReady("an"), binh = loginReady("binh"), chi = loginReady("chi");
+        befriend(an, "an", binh, "binh");
         an.send(ChatMessage.messageTo("dm:an:binh", "riêng tư"));
         for (RawTlsClient client : List.of(an, binh)) {
             ChatMessage reply = message(client, "riêng tư");
@@ -37,6 +38,7 @@ class ChatServerConversationTest extends ServerFeatureTestSupport {
 
     @Test void groupCreateAndChat() throws Exception {
         RawTlsClient an = loginReady("an"), binh = loginReady("binh"), chi = loginReady("chi");
+        befriend(an, "an", binh, "binh");
         an.send(ChatMessage.groupCreate("Nhóm A", List.of("binh")));
         ChatMessage group = await(an, m -> "group_info".equals(m.getType()));
         assertTrue(ConversationIds.isGroup(group.getTo()));
@@ -54,7 +56,11 @@ class ChatServerConversationTest extends ServerFeatureTestSupport {
     }
 
     @Test void offlineDmAppearsInHistory() throws Exception {
-        RawTlsClient an = loginReady("an");
+        RawTlsClient an = loginReady("an"), friend = loginReady("binh");
+        befriend(an, "an", friend, "binh");
+        friend.close();
+        // The DM is sent while binh is offline, so wait until the server has seen the disconnect.
+        await(an, m -> "presence".equals(m.getType()) && "binh".equals(m.getFrom()) && Boolean.FALSE.equals(m.getOnline()));
         an.send(ChatMessage.messageTo("dm:an:binh", "tin offline"));
         message(an, "tin offline");
         RawTlsClient binh = loginReady("binh");
@@ -99,7 +105,8 @@ class ChatServerConversationTest extends ServerFeatureTestSupport {
     }
 
     @Test void groupAndHistorySurviveServerRestart() throws Exception {
-        RawTlsClient an = loginReady("an");
+        RawTlsClient an = loginReady("an"), friend = loginReady("binh");
+        befriend(an, "an", friend, "binh");
         an.send(ChatMessage.groupCreate("Nhóm bền", List.of("binh")));
         String groupId = await(an, m -> "group_info".equals(m.getType())).getTo();
         an.send(ChatMessage.messageTo(groupId, "trước khởi động lại"));

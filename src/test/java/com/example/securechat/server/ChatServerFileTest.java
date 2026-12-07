@@ -12,6 +12,7 @@ import java.time.Duration;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Random;
 import java.util.Set;
 import java.util.UUID;
@@ -27,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class ChatServerFileTest extends ServerFeatureTestSupport {
     @Test void uploadThenDownloadRoundTrip() throws Exception {
         RawTlsClient an = loginReady("an"), binh = loginReady("binh"), chi = loginReady("chi");
+        befriend(an, "an", binh, "binh");
         byte[] original = bytes(100_000);
         String fileId = upload(an, "dm:an:binh", original);
         ChatMessage sender = fileMessage(an, fileId), receiver = fileMessage(binh, fileId);
@@ -40,6 +42,97 @@ class ChatServerFileTest extends ServerFeatureTestSupport {
         chi.send(ChatMessage.fileGet(fileId));
         assertEquals(fileId, error(chi, "NOT_MEMBER").getFileId());
         assertNoMessage(chi, m -> "file_chunk".equals(m.getType()) || "message".equals(m.getType()));
+    }
+
+    @Test void fileListForGroupMember() throws Exception {
+        RawTlsClient an = loginReady("an"), binh = loginReady("binh");
+        befriend(an, "an", binh, "binh");
+        an.send(ChatMessage.groupCreate("Nhóm file", List.of("binh")));
+        String groupId = await(an, m -> "group_info".equals(m.getType())).getTo();
+        String first = upload(an, groupId, bytes(10));
+        fileMessage(an, first);
+        String second = upload(an, groupId, bytes(20));
+        fileMessage(an, second);
+        String dmFile = upload(an, "dm:an:binh", bytes(30));
+        fileMessage(an, dmFile);
+        binh.send(ChatMessage.fileListRequest(groupId));
+        Set<String> listed = new HashSet<>();
+        ChatMessage info;
+        while ("file_info".equals((info = await(binh, m -> "file_info".equals(m.getType())
+                || "file_list_end".equals(m.getType()))).getType())) {
+            assertEquals(groupId, info.getTo());
+            assertEquals("an", info.getFrom());
+            assertEquals("data.bin", info.getFileName());
+            assertEquals("file", info.getKind());
+            assertNotNull(info.getTimestamp());
+            listed.add(info.getFileId());
+        }
+        assertEquals(groupId, info.getTo());
+        assertEquals(Set.of(first, second), listed);
+        binh.send(ChatMessage.fileListRequest("dm:an:binh"));
+        assertEquals(dmFile, await(binh, m -> "file_info".equals(m.getType())).getFileId());
+        assertEquals("dm:an:binh", await(binh, m -> "file_list_end".equals(m.getType())).getTo());
+    }
+
+    @Test void fileListDeniedForNonMember() throws Exception {
+        RawTlsClient an = loginReady("an"), binh = loginReady("binh"), chi = loginReady("chi");
+        befriend(an, "an", binh, "binh");
+        an.send(ChatMessage.groupCreate("Nhóm kín", List.of("binh")));
+        String groupId = await(an, m -> "group_info".equals(m.getType())).getTo();
+        fileMessage(an, upload(an, groupId, bytes(10)));
+        chi.send(ChatMessage.fileListRequest(groupId));
+        error(chi, "NOT_MEMBER");
+        chi.send(ChatMessage.fileListRequest("dm:an:binh"));
+        error(chi, "NOT_MEMBER");
+        assertNoMessage(chi, m -> "file_info".equals(m.getType()) || "file_list_end".equals(m.getType()));
+    }
+
+    @Test void uploadFinishedAfterRemovalIsRejectedAndNotPublished() throws Exception {
+        RawTlsClient an = loginReady("an"), binh = loginReady("binh"), chi = loginReady("chi");
+        befriend(an, "an", binh, "binh");
+        befriend(an, "an", chi, "chi");
+        an.send(ChatMessage.groupCreate("Nhóm", List.of("binh", "chi")));
+        String groupId = await(an, m -> "group_info".equals(m.getType())).getTo();
+        await(binh, m -> "group_info".equals(m.getType()));
+        await(chi, m -> "group_info".equals(m.getType()));
+        // The upload starts while binh is still a member...
+        byte[] data = bytes(10);
+        String fileId = UUID.randomUUID().toString();
+        binh.send(ChatMessage.fileStart(fileId, groupId, "data.bin", "application/octet-stream", data.length, "file"));
+        // A reply on binh's own connection proves the server has handled file_start (and let binh in).
+        binh.send(ChatMessage.historyRequest(groupId));
+        await(binh, m -> "history_end".equals(m.getType()));
+        // ...the owner removes binh before it finishes...
+        an.send(ChatMessage.groupRemove(groupId, "binh"));
+        await(binh, m -> "group_info".equals(m.getType()) && groupId.equals(m.getTo()) && m.getMembers() != null
+                && !m.getMembers().contains("binh"));
+        await(chi, m -> "group_notice".equals(m.getType()) && m.getContent().contains("đã xóa binh khỏi nhóm"));
+        // ...and the remaining chunks and file_end must not publish anything.
+        sendChunk(binh, fileId, 0, data);
+        binh.send(ChatMessage.fileEnd(fileId));
+        assertNoMessage(chi, m -> "message".equals(m.getType()) && fileId.equals(m.getFileId()));
+        assertNoMessage(an, m -> "message".equals(m.getType()) && fileId.equals(m.getFileId()));
+        assertEquals(fileId, error(binh, "NOT_MEMBER").getFileId());
+        assertNoParts();
+        an.send(ChatMessage.fileListRequest(groupId));
+        ChatMessage listed;
+        while (!"file_list_end".equals((listed = await(an, m -> "file_info".equals(m.getType())
+                || "file_list_end".equals(m.getType()))).getType())) {
+            fail("The rejected upload must not be listed: " + listed.getFileId());
+        }
+    }
+
+    @Test void fileListRejectsLobbyAndAvatar() throws Exception {
+        RawTlsClient an = loginReady("an");
+        an.send(ChatMessage.fileListRequest("lobby"));
+        error(an, "UNKNOWN_CONVERSATION");
+        an.send(ChatMessage.fileListRequest("avatar:an"));
+        error(an, "UNKNOWN_CONVERSATION");
+        an.send(ChatMessage.fileListRequest("group:" + UUID.randomUUID()));
+        error(an, "UNKNOWN_CONVERSATION");
+        an.send(ChatMessage.fileListRequest(null));
+        error(an, "UNKNOWN_CONVERSATION");
+        assertNoMessage(an, m -> "file_info".equals(m.getType()) || "file_list_end".equals(m.getType()));
     }
 
     @Test void oversizeDeclaredRejectedAndConnectionRemainsUsable() throws Exception {
@@ -109,6 +202,37 @@ class ChatServerFileTest extends ServerFeatureTestSupport {
         assertNoParts();
     }
 
+    @Test void rejectedUploadGetsOneError() throws Exception {
+        RawTlsClient an = loginReady("an");
+        String id = UUID.randomUUID().toString();
+        // an and binh are not friends, so the start is refused while the client is already streaming.
+        an.send(ChatMessage.fileStart(id, "dm:an:binh", "data.bin", "application/octet-stream",
+                50L * Protocol.FILE_CHUNK_BYTES, "file"));
+        for (int i = 0; i < 50; i++) sendChunk(an, id, i, bytes(Protocol.FILE_CHUNK_BYTES));
+        an.send(ChatMessage.fileEnd(id));
+        assertEquals(id, error(an, "NOT_FRIENDS").getFileId());
+        assertNoErrorBeforeHistoryReply(an);
+        // file_end closed the rejected stream, so the id is unknown again.
+        an.send(ChatMessage.fileEnd(id));
+        assertEquals(id, error(an, "FILE_INVALID").getFileId());
+        assertNoParts();
+    }
+
+    @Test void abortedUploadGetsOneError() throws Exception {
+        RawTlsClient an = loginReady("an");
+        String id = UUID.randomUUID().toString();
+        an.send(ChatMessage.fileStart(id, "lobby", "order.bin", "application/octet-stream",
+                21L * Protocol.FILE_CHUNK_BYTES, "file"));
+        sendChunk(an, id, 1, bytes(Protocol.FILE_CHUNK_BYTES));
+        assertEquals(id, error(an, "FILE_INVALID").getFileId());
+        for (int i = 0; i < 20; i++) sendChunk(an, id, i, bytes(Protocol.FILE_CHUNK_BYTES));
+        an.send(ChatMessage.fileEnd(id));
+        assertNoErrorBeforeHistoryReply(an);
+        assertNoParts();
+        String valid = upload(an, "lobby", bytes(10));
+        assertEquals(valid, fileMessage(an, valid).getFileId());
+    }
+
     @Test void downloadDoesNotStarveChat() throws Exception {
         restartServer(16);
         RawTlsClient an = loginReady("an"), binh = connectSlow();
@@ -161,6 +285,13 @@ class ChatServerFileTest extends ServerFeatureTestSupport {
     }
 
     private record DownloadWithChat(byte[] bytes, int chatCount, boolean chatBeforeEnd) { }
+
+    /** Replies keep request order, so any error for the earlier lines would arrive before the history reply. */
+    private void assertNoErrorBeforeHistoryReply(RawTlsClient client) throws Exception {
+        client.send(ChatMessage.historyRequest("lobby"));
+        ChatMessage next = await(client, m -> "error".equals(m.getType()) || "history_end".equals(m.getType()));
+        assertEquals("history_end", next.getType(), "Unexpected extra error: " + next.getContent());
+    }
 
     private String upload(RawTlsClient client, String conversation, byte[] data) throws Exception {
         String id = UUID.randomUUID().toString();

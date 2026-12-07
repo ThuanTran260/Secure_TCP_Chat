@@ -9,12 +9,17 @@ import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 import java.util.Optional;
 
 /** UUID-addressed attachments with exact-length, sequential uploads. */
 public final class FileStore {
     public record FileMeta(String fileId, String conversationId, String uploader, String fileName,
-                           String mime, long size, String kind) {}
+                           String mime, long size, String kind, String caption) {}
+    /** A completed upload with the time it finished (epoch millis). */
+    public record StoredFile(FileMeta meta, long uploadedAt) {}
     private static final ObjectMapper JSON = new ObjectMapper();
     private final Path dir;
 
@@ -35,7 +40,8 @@ public final class FileStore {
                 || Files.exists(path(meta.fileId(), ".part")) || Files.exists(path(meta.fileId(), ".bin"))
                 || Files.exists(path(meta.fileId(), ".json"))) throw new IllegalArgumentException("Invalid upload");
         String name = sanitizeName(meta.fileName());
-        FileMeta clean = new FileMeta(meta.fileId(), meta.conversationId(), meta.uploader(), name, meta.mime(), meta.size(), meta.kind());
+        FileMeta clean = new FileMeta(meta.fileId(), meta.conversationId(), meta.uploader(), name, meta.mime(), meta.size(), meta.kind(),
+                meta.caption());
         return new Upload(clean, Files.newOutputStream(path(meta.fileId(), ".part"), StandardOpenOption.CREATE_NEW));
     }
 
@@ -45,6 +51,41 @@ public final class FileStore {
         if (!Files.isRegularFile(file) || !Files.isRegularFile(path(fileId, ".bin"))) return Optional.empty();
         FileMeta meta = JSON.readValue(file.toFile(), FileMeta.class);
         return fileId.equals(meta.fileId()) ? Optional.of(meta) : Optional.empty();
+    }
+
+    /**
+     * Completed files of one conversation, newest first by the stored file's last-modified time (ties by
+     * file id), at most {@code limit}. Unreadable or mismatched entries are skipped, not fatal.
+     */
+    public synchronized List<StoredFile> list(String conversationId, int limit) throws IOException {
+        List<StoredFile> found = new ArrayList<>();
+        try (var paths = Files.list(dir)) {
+            for (Path json : paths.filter(p -> p.getFileName().toString().endsWith(".json")).toList()) {
+                String name = json.getFileName().toString();
+                try {
+                    Optional<FileMeta> meta = meta(name.substring(0, name.length() - ".json".length()));
+                    if (meta.isEmpty() || !meta.get().conversationId().equals(conversationId)) continue;
+                    long uploadedAt = Files.getLastModifiedTime(path(meta.get().fileId(), ".bin")).toMillis();
+                    found.add(new StoredFile(meta.get(), uploadedAt));
+                } catch (IOException | RuntimeException e) {
+                    // A damaged or concurrently removed entry must not hide the other files.
+                }
+            }
+        }
+        found.sort(Comparator.comparingLong(StoredFile::uploadedAt).reversed()
+                .thenComparing(f -> f.meta().fileId()));
+        return found.subList(0, Math.min(Math.max(limit, 0), found.size()));
+    }
+
+    /**
+     * Removes a completed file; false when there is none. The metadata goes first, so a delete that fails
+     * halfway already leaves the file unlisted and undownloadable.
+     */
+    public synchronized boolean delete(String fileId) throws IOException {
+        if (meta(fileId).isEmpty()) return false;
+        Files.delete(path(fileId, ".json"));
+        Files.deleteIfExists(path(fileId, ".bin"));
+        return true;
     }
 
     public InputStream open(String fileId) throws IOException { return Files.newInputStream(path(fileId, ".bin")); }
@@ -59,6 +100,12 @@ public final class FileStore {
         name = name.substring(name.lastIndexOf('/') + 1).replaceAll("[\\p{Cntrl}]", "_");
         if (name.isBlank() || name.equals(".") || name.equals("..")) name = "file";
         return name.substring(0, Math.min(120, name.length()));
+    }
+
+    /** Content check run on a completed upload before it is stored. */
+    @FunctionalInterface
+    public interface PartCheck {
+        void check(Path part) throws IOException;
     }
 
     public final class Upload {
@@ -80,9 +127,19 @@ public final class FileStore {
             nextIndex++;
         }
 
-        public synchronized FileMeta complete() throws IOException {
+        public FileMeta complete() throws IOException {
+            return complete(part -> { });
+        }
+
+        /**
+         * Finishes the upload after {@code check} has accepted the fully written temporary file. When the
+         * check throws {@link IllegalStateException} nothing is stored; the caller then aborts the upload,
+         * which deletes the temporary file.
+         */
+        public synchronized FileMeta complete(PartCheck check) throws IOException {
             if (closed || written != meta.size()) throw new IllegalStateException("Incomplete upload");
             out.close();
+            check.check(path(meta.fileId(), ".part"));
             try {
                 Files.move(path(meta.fileId(), ".part"), path(meta.fileId(), ".bin"));
                 JSON.writeValue(path(meta.fileId(), ".json").toFile(), meta);

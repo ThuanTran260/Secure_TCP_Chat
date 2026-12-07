@@ -21,6 +21,8 @@ public final class ChatMessage {
     private String fileId;
     private String fileName;
     private String mime;
+    /** Optional text of an album photo; set on file_start and file_info. */
+    private String caption;
     private Long size;
     private Integer index;
     private String data;
@@ -28,7 +30,20 @@ public final class ChatMessage {
     private List<String> members;
     private List<String> onlineUsers;
     private String groupName;
+    /** Group owner; only set on group_info. */
+    private String owner;
     private Boolean history;
+    private String displayName;
+    private String avatarFileId;
+    private String coverFileId;
+    /** Personal details; only set on profile_update and on profile_info for the owner or a friend. */
+    private String birthDate;
+    private String gender;
+    private String bio;
+    /** One of none, outgoing, incoming, friends; profile_info also uses self. */
+    private String relation;
+    private String query;
+    private Boolean accept;
 
     public ChatMessage() {
     }
@@ -142,11 +157,84 @@ public final class ChatMessage {
         return m;
     }
 
-    public static ChatMessage groupInfo(String groupId, String name, List<String> members) {
+    public static ChatMessage groupInfo(String groupId, String name, List<String> members, String owner) {
         ChatMessage m = new ChatMessage(MessageType.GROUP_INFO);
         m.to = groupId;
         m.groupName = name;
         m.members = members;
+        m.owner = owner;
+        return m;
+    }
+
+    /** Client-to-server request to add the given usernames to a group. */
+    public static ChatMessage groupAdd(String groupId, List<String> usernames) {
+        ChatMessage m = new ChatMessage(MessageType.GROUP_ADD);
+        m.to = groupId;
+        m.members = usernames;
+        return m;
+    }
+
+    /** Client-to-server request to remove one member; the username travels as a one-element list. */
+    public static ChatMessage groupRemove(String groupId, String username) {
+        ChatMessage m = new ChatMessage(MessageType.GROUP_REMOVE);
+        m.to = groupId;
+        m.members = List.of(username);
+        return m;
+    }
+
+    public static ChatMessage groupLeave(String groupId) {
+        ChatMessage m = new ChatMessage(MessageType.GROUP_LEAVE);
+        m.to = groupId;
+        return m;
+    }
+
+    public static ChatMessage groupRename(String groupId, String name) {
+        ChatMessage m = new ChatMessage(MessageType.GROUP_RENAME);
+        m.to = groupId;
+        m.groupName = name;
+        return m;
+    }
+
+    /** Group event line; the server sets {@code timestamp} when it publishes the notice. */
+    public static ChatMessage groupNotice(String groupId, String content) {
+        ChatMessage m = new ChatMessage(MessageType.GROUP_NOTICE);
+        m.to = groupId;
+        m.content = content;
+        return m;
+    }
+
+    public static ChatMessage fileListRequest(String conversationId) {
+        ChatMessage m = new ChatMessage(MessageType.FILE_LIST_REQUEST);
+        m.to = conversationId;
+        return m;
+    }
+
+    /** One line of a shared-file list; {@code uploader} travels in {@code from}. */
+    public static ChatMessage fileInfo(String conversationId, String fileId, String fileName, String mime,
+                                       long size, String kind, String uploader, long timestamp) {
+        ChatMessage m = new ChatMessage(MessageType.FILE_INFO);
+        m.to = conversationId;
+        m.fileId = fileId;
+        m.fileName = fileName;
+        m.mime = mime;
+        m.size = size;
+        m.kind = kind;
+        m.from = uploader;
+        m.timestamp = timestamp;
+        return m;
+    }
+
+    /** {@link #fileInfo} for an entry that carries a caption (null when there is none). */
+    public static ChatMessage fileInfo(String conversationId, String fileId, String fileName, String mime,
+                                       long size, String kind, String uploader, long timestamp, String caption) {
+        ChatMessage m = fileInfo(conversationId, fileId, fileName, mime, size, kind, uploader, timestamp);
+        m.caption = caption;
+        return m;
+    }
+
+    public static ChatMessage fileListEnd(String conversationId) {
+        ChatMessage m = new ChatMessage(MessageType.FILE_LIST_END);
+        m.to = conversationId;
         return m;
     }
 
@@ -173,6 +261,14 @@ public final class ChatMessage {
         return m;
     }
 
+    /** {@link #fileStart} for an album photo with a caption. */
+    public static ChatMessage fileStart(String fileId, String to, String fileName, String mime, long size,
+                                        String kind, String caption) {
+        ChatMessage m = fileStart(fileId, to, fileName, mime, size, kind);
+        m.caption = caption;
+        return m;
+    }
+
     public static ChatMessage fileChunk(String fileId, int index, String base64) {
         ChatMessage m = new ChatMessage(MessageType.FILE_CHUNK);
         m.fileId = fileId;
@@ -193,10 +289,136 @@ public final class ChatMessage {
         return m;
     }
 
+    /** Client-to-server request to delete one photo of the sender's album. */
+    public static ChatMessage fileDelete(String fileId) {
+        ChatMessage m = new ChatMessage(MessageType.FILE_DELETE);
+        m.fileId = fileId;
+        return m;
+    }
+
+    public static ChatMessage fileDeleted(String fileId) {
+        ChatMessage m = new ChatMessage(MessageType.FILE_DELETED);
+        m.fileId = fileId;
+        return m;
+    }
+
     public static ChatMessage error(String code, String fileId, String to) {
         ChatMessage m = error(code);
         m.fileId = fileId;
         m.to = to;
+        return m;
+    }
+
+    public static ChatMessage userSearch(String query) {
+        ChatMessage m = new ChatMessage(MessageType.USER_SEARCH);
+        m.query = query;
+        return m;
+    }
+
+    /** One search hit; {@code relation} is relative to the searching user. */
+    public static ChatMessage searchResult(String username, String displayName, String avatarFileId, String relation) {
+        ChatMessage m = new ChatMessage(MessageType.SEARCH_RESULT);
+        m.username = username;
+        m.displayName = displayName;
+        m.avatarFileId = avatarFileId;
+        m.relation = relation;
+        return m;
+    }
+
+    public static ChatMessage searchEnd(String query) {
+        ChatMessage m = new ChatMessage(MessageType.SEARCH_END);
+        m.query = query;
+        return m;
+    }
+
+    public static ChatMessage friendRequest(String to) {
+        ChatMessage m = new ChatMessage(MessageType.FRIEND_REQUEST);
+        m.to = to;
+        return m;
+    }
+
+    /** Answer to a pending request; {@code requester} travels in {@code to}. */
+    public static ChatMessage friendResponse(String requester, boolean accept) {
+        ChatMessage m = new ChatMessage(MessageType.FRIEND_RESPONSE);
+        m.to = requester;
+        m.accept = accept;
+        return m;
+    }
+
+    /** Client-to-server request to end a friendship; the other user travels in {@code to}. */
+    public static ChatMessage friendRemove(String username) {
+        ChatMessage m = new ChatMessage(MessageType.FRIEND_REMOVE);
+        m.to = username;
+        return m;
+    }
+
+    /** One friend-list line; {@code relation} is one of none, outgoing, incoming, friends. */
+    public static ChatMessage friend(String username, String displayName, String avatarFileId, String relation) {
+        ChatMessage m = new ChatMessage(MessageType.FRIEND);
+        m.username = username;
+        m.displayName = displayName;
+        m.avatarFileId = avatarFileId;
+        m.relation = relation;
+        return m;
+    }
+
+    public static ChatMessage friendListEnd() {
+        return new ChatMessage(MessageType.FRIEND_LIST_END);
+    }
+
+    public static ChatMessage profileUpdate(String displayName, String avatarFileId) {
+        ChatMessage m = new ChatMessage(MessageType.PROFILE_UPDATE);
+        m.displayName = displayName;
+        m.avatarFileId = avatarFileId;
+        return m;
+    }
+
+    /** {@link #profileUpdate} that also changes details or the cover; null keeps, "" clears a detail. */
+    public static ChatMessage profileUpdate(String displayName, String avatarFileId, String birthDate,
+                                            String gender, String bio, String coverFileId) {
+        ChatMessage m = profileUpdate(displayName, avatarFileId);
+        m.birthDate = birthDate;
+        m.gender = gender;
+        m.bio = bio;
+        m.coverFileId = coverFileId;
+        return m;
+    }
+
+    public static ChatMessage profile(String username, String displayName, String avatarFileId) {
+        ChatMessage m = new ChatMessage(MessageType.PROFILE);
+        m.username = username;
+        m.displayName = displayName;
+        m.avatarFileId = avatarFileId;
+        return m;
+    }
+
+    /** The public profile line, which every online user receives. */
+    public static ChatMessage profile(String username, String displayName, String avatarFileId, String coverFileId) {
+        ChatMessage m = profile(username, displayName, avatarFileId);
+        m.coverFileId = coverFileId;
+        return m;
+    }
+
+    /** Client-to-server request for one user's profile page; the username travels in {@code to}. */
+    public static ChatMessage profileRequest(String username) {
+        ChatMessage m = new ChatMessage(MessageType.PROFILE_REQUEST);
+        m.to = username;
+        return m;
+    }
+
+    /** Answer to {@link #profileRequest}; the details are null unless the requester may see them. */
+    public static ChatMessage profileInfo(String username, String displayName, String avatarFileId,
+                                          String coverFileId, String relation, String birthDate, String gender,
+                                          String bio) {
+        ChatMessage m = new ChatMessage(MessageType.PROFILE_INFO);
+        m.username = username;
+        m.displayName = displayName;
+        m.avatarFileId = avatarFileId;
+        m.coverFileId = coverFileId;
+        m.relation = relation;
+        m.birthDate = birthDate;
+        m.gender = gender;
+        m.bio = bio;
         return m;
     }
 
@@ -216,6 +438,7 @@ public final class ChatMessage {
         m.fileId = fileId;
         m.fileName = fileName;
         m.mime = mime;
+        m.caption = caption;
         m.size = size;
         m.index = index;
         m.data = data;
@@ -223,7 +446,17 @@ public final class ChatMessage {
         m.members = members;
         m.onlineUsers = onlineUsers;
         m.groupName = groupName;
+        m.owner = owner;
         m.history = history;
+        m.displayName = displayName;
+        m.avatarFileId = avatarFileId;
+        m.coverFileId = coverFileId;
+        m.birthDate = birthDate;
+        m.gender = gender;
+        m.bio = bio;
+        m.relation = relation;
+        m.query = query;
+        m.accept = accept;
         return m;
     }
 
@@ -271,6 +504,9 @@ public final class ChatMessage {
     public String getMime() { return mime; }
     public void setMime(String mime) { this.mime = mime; }
 
+    public String getCaption() { return caption; }
+    public void setCaption(String caption) { this.caption = caption; }
+
     public Long getSize() { return size; }
     public void setSize(Long size) { this.size = size; }
 
@@ -292,8 +528,38 @@ public final class ChatMessage {
     public String getGroupName() { return groupName; }
     public void setGroupName(String groupName) { this.groupName = groupName; }
 
+    public String getOwner() { return owner; }
+    public void setOwner(String owner) { this.owner = owner; }
+
     public Boolean getHistory() { return history; }
     public void setHistory(Boolean history) { this.history = history; }
+
+    public String getDisplayName() { return displayName; }
+    public void setDisplayName(String displayName) { this.displayName = displayName; }
+
+    public String getAvatarFileId() { return avatarFileId; }
+    public void setAvatarFileId(String avatarFileId) { this.avatarFileId = avatarFileId; }
+
+    public String getCoverFileId() { return coverFileId; }
+    public void setCoverFileId(String coverFileId) { this.coverFileId = coverFileId; }
+
+    public String getBirthDate() { return birthDate; }
+    public void setBirthDate(String birthDate) { this.birthDate = birthDate; }
+
+    public String getGender() { return gender; }
+    public void setGender(String gender) { this.gender = gender; }
+
+    public String getBio() { return bio; }
+    public void setBio(String bio) { this.bio = bio; }
+
+    public String getRelation() { return relation; }
+    public void setRelation(String relation) { this.relation = relation; }
+
+    public String getQuery() { return query; }
+    public void setQuery(String query) { this.query = query; }
+
+    public Boolean getAccept() { return accept; }
+    public void setAccept(Boolean accept) { this.accept = accept; }
 
     /** Never prints passwords or attachment payloads. */
     @Override
