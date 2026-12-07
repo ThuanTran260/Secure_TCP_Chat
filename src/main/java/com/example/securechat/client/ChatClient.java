@@ -276,6 +276,11 @@ public final class ChatClient implements AutoCloseable {
         writeLine(JsonCodec.encode(ChatMessage.friendRequest(username)));
     }
 
+    /** Ends a friendship; both sides then receive a {@code friend} line with relation {@code none}. */
+    public void removeFriend(String username) throws IOException {
+        writeLine(JsonCodec.encode(ChatMessage.friendRemove(username)));
+    }
+
     /** Accepts or declines the pending request from {@code requester}. */
     public void respondFriendRequest(String requester, boolean accept) throws IOException {
         writeLine(JsonCodec.encode(ChatMessage.friendResponse(requester, accept)));

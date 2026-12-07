@@ -96,7 +96,7 @@ public final class MainView extends BorderPane {
         requestScroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER); requestScroll.getStyleClass().add("request-scroll");
         requests.getChildren().setAll(requestTitle, requestScroll); requests.setManaged(false); requests.setVisible(false);
         Label section = new Label("TIN NHẮN"); section.getStyleClass().add("sidebar-section");
-        conversations.getStyleClass().add("conversation-list"); conversations.setCellFactory(list -> new ConversationCell(state, avatars, me)); VBox.setVgrow(conversations, Priority.ALWAYS);
+        conversations.getStyleClass().add("conversation-list"); conversations.setCellFactory(list -> new ConversationCell(state, avatars, me, this::confirmUnfriend)); VBox.setVgrow(conversations, Priority.ALWAYS);
         conversations.getSelectionModel().selectedItemProperty().addListener((observable, previous, selected) -> {
             if (!refreshing && selected != null && !selected.id().equals(opened)) open(selected.id());
         });
@@ -181,7 +181,7 @@ public final class MainView extends BorderPane {
             profileHandle.setText("@" + me + " · Đang hoạt động");
             profileAvatar.getChildren().setAll(avatars.avatar(state, me, 44));
             renderRequests();
-            // A group I left or was removed from disappears from the list, which closes it here too.
+            // A group I left or a DM with an ex-friend disappears from the list, which closes it here too.
             ChatState.Conversation selected = available.stream().filter(conversation -> conversation.id().equals(opened)).findFirst().orElse(null);
             if (selected == null) { showNothingOpen(); return; }
             conversations.getSelectionModel().select(selected);
@@ -351,6 +351,14 @@ public final class MainView extends BorderPane {
             Platform.runLater(() -> { if (!disposed) { responding.remove(requester); renderRequests(); } });
             throw failure;
         }
+    }
+
+    private void confirmUnfriend(String peer) {
+        ButtonType yes = new ButtonType("Hủy kết bạn", ButtonBar.ButtonData.OK_DONE);
+        Alert confirm = new Alert(Alert.AlertType.CONFIRMATION, "Bạn có chắc muốn hủy kết bạn với " + state.displayName(peer) + "?",
+                yes, new ButtonType("Hủy", ButtonBar.ButtonData.CANCEL_CLOSE));
+        confirm.initOwner(getScene().getWindow()); confirm.setTitle("Hủy kết bạn"); confirm.setHeaderText(null);
+        confirm.showAndWait().filter(button -> button == yes).ifPresent(button -> run(() -> client.removeFriend(peer)));
     }
 
     private void openProfile() {

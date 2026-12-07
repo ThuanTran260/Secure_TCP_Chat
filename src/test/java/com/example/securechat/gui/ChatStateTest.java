@@ -64,6 +64,77 @@ class ChatStateTest {
         assertTrue(state.conversations().isEmpty());
         assertTrue(state.friends().isEmpty());
     }
+    @Test void unfriendRemovesDm() {
+        ChatState state = new ChatState("an");
+        String id = "dm:an:binh";
+        state.apply(ChatMessage.friend("binh", "Bình", null, "friends"));
+        state.apply(ChatMessage.friend("chi", "Chi", null, "friends"));
+        state.apply(ChatMessage.chatIn(id, 2, "binh", "hello", 5));
+        state.apply(ChatMessage.fileInfo(id, "f1", "a.pdf", "application/pdf", 10, "file", "an", 1));
+        state.apply(ChatMessage.fileListEnd(id));
+        state.apply(ChatMessage.fileInfo(id, "f2", "b.pdf", "application/pdf", 10, "file", "an", 2));
+        assertEquals(1, state.unread(id));
+        state.open("dm:an:chi");
+        int[] notified = {0};
+        state.addListener(() -> notified[0]++);
+        state.apply(ChatMessage.friend("binh", "Bình", null, "none"));
+        assertEquals(List.of("dm:an:chi"), state.conversations().stream().map(ChatState.Conversation::id).toList());
+        assertTrue(state.messages(id).isEmpty());
+        assertEquals(0, state.unread(id));
+        assertTrue(state.sharedFiles(id).isEmpty());
+        assertEquals("dm:an:chi", state.opened(), "another open conversation stays open");
+        assertEquals(1, notified[0]);
+        // The half-received file list was dropped as well.
+        state.apply(ChatMessage.fileListEnd(id));
+        assertTrue(state.sharedFiles(id).isEmpty());
+    }
+    @Test void unfriendWhileOpenClosesDm() {
+        ChatState state = new ChatState("an");
+        state.apply(ChatMessage.friend("binh", "Bình", null, "friends"));
+        state.open("dm:an:binh");
+        state.apply(ChatMessage.friend("binh", "Bình", null, "none"));
+        assertNull(state.opened());
+        assertTrue(state.conversations().isEmpty());
+    }
+    @Test void refriendRestoresDm() {
+        ChatState state = new ChatState("an");
+        String id = "dm:an:binh";
+        ChatMessage line = ChatMessage.chatIn(id, 2, "binh", "hello", 5);
+        state.apply(ChatMessage.friend("binh", "Bình", null, "friends"));
+        state.apply(line);
+        state.apply(ChatMessage.friend("binh", "Bình", null, "none"));
+        state.apply(ChatMessage.friend("binh", "Bình", null, "outgoing"));
+        assertTrue(state.conversations().isEmpty());
+        state.apply(ChatMessage.friend("binh", "Bình", null, "friends"));
+        assertEquals(List.of(id), state.conversations().stream().map(ChatState.Conversation::id).toList());
+        // Replayed history for the dropped DM must not count as already seen.
+        ChatMessage replay = line.copy();
+        replay.setHistory(true);
+        state.apply(replay);
+        assertEquals(1, state.messages(id).size());
+    }
+    @Test void lateDmLineAfterUnfriendIgnored() {
+        ChatState state = new ChatState("an");
+        String id = "dm:an:binh";
+        state.apply(ChatMessage.friend("binh", "Bình", null, "friends"));
+        state.apply(ChatMessage.friend("binh", "Bình", null, "none"));
+        int[] notified = {0};
+        state.addListener(() -> notified[0]++);
+        state.apply(ChatMessage.chatIn(id, 2, "binh", "too late", 5));
+        state.apply(ChatMessage.chatIn(id, 1, "an", "mine too late", 6));
+        assertTrue(state.conversations().isEmpty());
+        assertTrue(state.messages(id).isEmpty());
+        assertEquals(0, state.unread(id));
+        assertEquals(0, notified[0]);
+    }
+    @Test void dmLineFromUnknownPeerStillAddsDm() {
+        ChatState state = new ChatState("an");
+        // Only my own profile is known, as at login before the friend list arrives.
+        state.apply(ChatMessage.profile("an", "An", null));
+        state.apply(ChatMessage.chatIn("dm:an:binh", 2, "binh", "early", 5));
+        assertEquals(List.of("dm:an:binh"), state.conversations().stream().map(ChatState.Conversation::id).toList());
+        assertEquals(1, state.messages("dm:an:binh").size());
+    }
     @Test void incomingRequestListedThenRemovedOnAccept() {
         ChatState state = new ChatState("an");
         state.apply(ChatMessage.friend("binh", "Bình", "f1", "incoming"));
@@ -182,7 +253,7 @@ class ChatStateTest {
     }
     @Test void dmMessageTitleUsesDisplayName() {
         ChatState state = new ChatState("an");
-        state.apply(ChatMessage.profile("binh", "Bình", null));
+        state.apply(ChatMessage.friend("binh", "Bình", null, "friends"));
         state.apply(ChatMessage.chatIn("dm:an:binh", 2, "binh", "hello", 1));
         assertEquals("Bình", state.conversations().stream()
                 .filter(c -> c.id().equals("dm:an:binh")).findFirst().orElseThrow().title());

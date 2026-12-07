@@ -59,7 +59,7 @@ public final class ChatState {
                 List<String> members = message.getMembers();
                 // A group_info that no longer lists me means I was removed or have left.
                 if (members == null || members.isEmpty() || !members.contains(me)) {
-                    dropGroup(id);
+                    dropConversation(id);
                 } else {
                     conversations.put(id, new Conversation(id, message.getGroupName(), true, members));
                     owners.put(id, message.getOwner() != null ? message.getOwner() : members.get(0));
@@ -87,8 +87,10 @@ public final class ChatState {
                 String user = personName(message);
                 if (user == null) return;
                 String relation = message.getRelation() == null ? "none" : message.getRelation();
-                people.put(user, new Person(user, message.getDisplayName(), message.getAvatarFileId(), relation));
+                Person previous = people.put(user,
+                        new Person(user, message.getDisplayName(), message.getAvatarFileId(), relation));
                 if ("friends".equals(relation)) addDm(user);
+                else if (previous != null && "friends".equals(previous.relation())) dropDm(user);
                 refreshDmTitle(user);
             }
             case PROFILE -> {
@@ -124,6 +126,9 @@ public final class ChatState {
                 if (id == null || ConversationIds.LOBBY.equals(id)) return;
                 if (ConversationIds.isAvatar(id)) return; // Avatar uploads are not chat content.
                 if (!conversations.containsKey(id) && ConversationIds.isDm(id)) {
+                    // A late line from an ex-friend must not bring the DM back. Unknown peers are let
+                    // through: their line may simply have arrived before the friend list.
+                    if (ConversationIds.dmMembers(id).stream().anyMatch(this::knownNonFriend)) return;
                     for (String member : ConversationIds.dmMembers(id)) addDm(member);
                 }
                 if (!store(id, message, me.equals(message.getFrom()))) return;
@@ -146,8 +151,23 @@ public final class ChatState {
         return true;
     }
 
-    /** Forgets a group I am no longer in, together with everything cached for it. */
-    private void dropGroup(String id) {
+    private boolean knownNonFriend(String user) {
+        Person known = people.get(user);
+        return !me.equals(user) && known != null && !"friends".equals(known.relation());
+    }
+
+    /** Forgets the DM with someone who is no longer a friend. */
+    private void dropDm(String user) {
+        if (me.equals(user)) return;
+        try {
+            dropConversation(ConversationIds.dm(me, user));
+        } catch (IllegalArgumentException ignored) {
+            // Malformed remote state must not break the receiving callback.
+        }
+    }
+
+    /** Forgets a conversation I can no longer use, together with everything cached for it. */
+    private void dropConversation(String id) {
         conversations.remove(id);
         messages.remove(id);
         seen.remove(id);

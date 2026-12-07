@@ -275,6 +275,20 @@ class ChatClientExtTest {
         return new ChatPeers(data);
     }
 
+    @Test void removeFriendEndsDm() throws Exception {
+        try (ChatPeers env = peersWithFriendPairs("an", "binh")) {
+            var an = env.login("an");
+            var binh = env.login("binh");
+            an.client.removeFriend("binh");
+            an.await(m -> "friend".equals(m.getType()) && "binh".equals(m.getUsername())
+                    && "none".equals(m.getRelation()));
+            binh.await(m -> "friend".equals(m.getType()) && "an".equals(m.getUsername())
+                    && "none".equals(m.getRelation()));
+            an.client.sendTo("dm:an:binh", "Còn đó không?");
+            assertEquals("NOT_FRIENDS", an.awaitType("error").getContent());
+        }
+    }
+
     @Test void addGroupMembersReachesEveryMember() throws Exception {
         try (ChatPeers env = peersWithFriendPairs("an", "binh", "an", "chi")) {
             var an = env.login("an");

@@ -7,13 +7,20 @@ import javafx.scene.paint.Color;
 import javafx.scene.shape.Circle;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
+import java.util.function.Consumer;
 
 public final class ConversationCell extends ListCell<ChatState.Conversation> {
     private final ChatState state;
     private final AvatarImages avatars;
     private final String me;
-    public ConversationCell(ChatState state, AvatarImages avatars, String me) {
+    private final ContextMenu friendMenu;
+    /** Peer the open menu is about; the list may reorder and reuse this cell while the menu is showing. */
+    private String menuPeer;
+    public ConversationCell(ChatState state, AvatarImages avatars, String me, Consumer<String> onUnfriend) {
         this.state = state; this.avatars = avatars; this.me = me.trim().toLowerCase(java.util.Locale.ROOT);
+        MenuItem unfriend = new MenuItem("Hủy kết bạn"); unfriend.setOnAction(event -> onUnfriend.accept(menuPeer));
+        friendMenu = new ContextMenu(unfriend);
+        friendMenu.setOnShowing(event -> menuPeer = peer(getItem(), this.me));
     }
     /** Username of the other member of a direct conversation; null for groups. */
     static String peer(ChatState.Conversation conversation, String me) {
@@ -21,8 +28,9 @@ public final class ConversationCell extends ListCell<ChatState.Conversation> {
     }
     @Override protected void updateItem(ChatState.Conversation conversation, boolean empty) {
         super.updateItem(conversation, empty); setText(null);
-        if (empty || conversation == null) { setGraphic(null); return; }
+        if (empty || conversation == null) { setGraphic(null); setContextMenu(null); return; }
         String peer = peer(conversation, me);
+        setContextMenu(peer == null ? null : friendMenu);
         StackPane avatar = peer == null ? Avatars.circle(conversation.title(), 46) : avatars.avatar(state, peer, 46);
         if (peer != null) {
             Circle dot = new Circle(5, Color.web(state.isOnline(peer) ? "#2DC26B" : "#AEB7C2"));
