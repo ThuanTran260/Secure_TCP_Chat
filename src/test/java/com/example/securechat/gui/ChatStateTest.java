@@ -476,6 +476,16 @@ class ChatStateTest {
         assertTrue(state.conversations().isEmpty());
         assertTrue(state.person("binh").isEmpty());
     }
+    @Test void profileLineRefreshesCachedProfile() {
+        ChatState state = new ChatState("an");
+        state.apply(ChatMessage.profileInfo("binh", "Bình", "av1", "cv1", "friends", "2004-05-17", "male", "Chào"));
+        state.apply(ChatMessage.profile("binh", "Bình Mới", "av2", "cv2"));
+        assertEquals(Optional.of(new ChatState.ProfileInfo("binh", "Bình Mới", "av2", "cv2", "friends",
+                "2004-05-17", "male", "Chào")), state.profileInfo("binh"));
+        // A profile line alone is not a profile page answer.
+        state.apply(ChatMessage.profile("chi", "Chi", null, null));
+        assertTrue(state.profileInfo("chi").isEmpty());
+    }
     @Test void fileDeletedRemovesSharedFile() {
         ChatState state = new ChatState("an");
         state.apply(ChatMessage.fileInfo("album:an", "p1", "a.png", "image/png", 1, "image", "an", 2));

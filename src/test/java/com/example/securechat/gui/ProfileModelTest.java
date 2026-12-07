@@ -92,6 +92,13 @@ class ProfileModelTest {
         assertEquals("Khác", binh(state).genderText());
     }
 
+    @Test void renameAfterProfileInfoShowsTheNewName() {
+        ChatState state = stateWith("friends");
+        state.apply(ChatMessage.profileInfo("binh", "Bình", null, null, "friends", null, null, null));
+        state.apply(ChatMessage.profile("binh", "Bình Mới", null, null));
+        assertEquals("Bình Mới", binh(state).displayName());
+    }
+
     @Test void cachedInfoNamesAndRelatesAnUnknownPerson() {
         ChatState state = new ChatState("an");
         ProfileModel unknown = binh(state);

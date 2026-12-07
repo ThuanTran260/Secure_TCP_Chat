@@ -120,6 +120,10 @@ public final class ChatState {
                 Person known = people.get(user);
                 people.put(user, new Person(user, message.getDisplayName(), message.getAvatarFileId(),
                         known == null ? "none" : known.relation()));
+                // The public part of a cached profile page changes with it; relation and details do not.
+                profiles.computeIfPresent(user, (name, cached) -> new ProfileInfo(name, message.getDisplayName(),
+                        message.getAvatarFileId(), message.getCoverFileId(), cached.relation(),
+                        cached.birthDate(), cached.gender(), cached.bio()));
                 refreshDmTitle(user);
             }
             case SEARCH_RESULT -> {
