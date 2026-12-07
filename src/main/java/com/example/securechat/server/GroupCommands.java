@@ -25,8 +25,6 @@ import java.util.function.Predicate;
  */
 final class GroupCommands {
 
-    private static final int MAX_NAME_LENGTH = 50;
-
     private final ChatServer server;
     private final Object lock = new Object();
 
@@ -36,11 +34,8 @@ final class GroupCommands {
 
     /** Creates a group owned by the actor and sends its first {@code group_info} to the members. */
     String create(String actor, ChatMessage request) {
-        // The 1-50 character rule applies after trim, like rename and GroupStore.
-        String name = request.getGroupName() == null ? null : request.getGroupName().trim();
-        if (name == null || name.isEmpty() || name.length() > MAX_NAME_LENGTH || request.getMembers() == null) {
-            return "INVALID_GROUP";
-        }
+        String name = validName(request.getGroupName());
+        if (name == null || request.getMembers() == null) return "INVALID_GROUP";
         synchronized (lock) {
             // Invited users keep the order the client sent; the creator joins first and is never listed twice.
             LinkedHashSet<String> invitedSet = new LinkedHashSet<>();
@@ -182,14 +177,14 @@ final class GroupCommands {
         }
     }
 
-    /** Only the owner may rename; the name follows the same 1-50 characters rule as group creation. */
+    /** Only the owner may rename; the name follows the same rule as group creation. */
     String rename(String actor, ChatMessage request) {
         synchronized (lock) {
             GroupStore.Group group = find(request);
             String error = accessError(group, actor, true);
             if (error != null) return error;
-            String name = request.getGroupName() == null ? "" : request.getGroupName().trim();
-            if (name.isEmpty() || name.length() > MAX_NAME_LENGTH) return "INVALID_GROUP";
+            String name = validName(request.getGroupName());
+            if (name == null) return "INVALID_GROUP";
             // A longer name could push a nearly full group_info past the line limit.
             if (!fits(info(group, group.members(), name))) return "INVALID_GROUP";
 
@@ -201,6 +196,15 @@ final class GroupCommands {
             }
             sendInfo(updated);
             publishNotice(updated.id(), displayName(actor) + " đã đổi tên nhóm thành \"" + name + "\"");
+            return null;
+        }
+    }
+
+    /** The name as {@link GroupStore} would keep it, or null when it refuses it. */
+    private static String validName(String name) {
+        try {
+            return GroupStore.validName(name);
+        } catch (IllegalArgumentException e) {
             return null;
         }
     }

@@ -55,6 +55,23 @@ class ChatServerGroupTest extends ServerFeatureTestSupport {
         error(an, "INVALID_GROUP");
     }
 
+    @Test void controlCharactersInNamesRejectedOnCreateAndRename() throws Exception {
+        RawTlsClient an = loginReady("an"), binh = loginReady("binh");
+        befriend(an, "an", binh, "binh");
+        String id = createGroup(an, List.of("binh"), List.of(binh));
+
+        for (String name : new String[] {"a\u0007b", "Tên\n"}) {
+            an.send(ChatMessage.groupCreate(name, List.of("binh")));
+            error(an, "INVALID_GROUP");
+            an.send(ChatMessage.groupRename(id, name));
+            error(an, "INVALID_GROUP");
+        }
+
+        assertEquals(1, server.groups().groupsOf("an").size());
+        assertEquals("Nhóm", server.groups().find(id).orElseThrow().name());
+        assertNoMessage(binh, m -> "group_info".equals(m.getType()));
+    }
+
     @Test void memberAddsOwnFriend() throws Exception {
         RawTlsClient an = loginReady("an"), binh = loginReady("binh"), chi = loginReady("chi");
         befriend(an, "an", binh, "binh");
