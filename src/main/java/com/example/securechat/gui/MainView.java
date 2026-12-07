@@ -98,7 +98,7 @@ public final class MainView extends BorderPane {
         profileHandle.getStyleClass().add("profile-status");
         VBox profileText = new VBox(4, profileName, profileHandle); HBox.setHgrow(profileText, Priority.ALWAYS); profileText.setMinWidth(0);
         onClick(() -> openProfile(me), profileAvatar, profileText);
-        Tooltip.install(profileText, new Tooltip("Hồ sơ của tôi"));
+        Tooltip.install(profileText, new Tooltip("Thông tin tài khoản"));
         Button addFriendButton = new Button("Thêm bạn"); addFriendButton.getStyleClass().add("small-button"); addFriendButton.setOnAction(event -> openAddFriend());
         Button group = new Button("＋"); group.getStyleClass().add("round-button"); group.setTooltip(new Tooltip("Tạo nhóm")); group.setAccessibleText("Tạo nhóm");
         group.setOnAction(event -> new CreateGroupDialog(getScene().getWindow(), state.friends()).showAndWait()

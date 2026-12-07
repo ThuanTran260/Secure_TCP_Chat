@@ -124,7 +124,7 @@ Trên màn hình đăng nhập của giao diện, chọn **Chưa có tài khoả
 
 ## 9. Kiểm thử
 
-Chạy toàn bộ **530 test** tự động (đếm từ `target/surefire-reports` sau `mvn -q test` trên nhánh `feat/zalo-social`; dùng `mvn -q clean test` để xóa báo cáo cũ trước khi đếm), gồm test hội thoại, media, client, 11 tiêu chí đầu-cuối, tính năng bạn bè/hồ sơ và nhóm:
+Chạy toàn bộ **535 test** tự động (đếm từ `target/surefire-reports` sau `mvn -q test` trên nhánh `feat/zalo-social`; dùng `mvn -q clean test` để xóa báo cáo cũ trước khi đếm), gồm test hội thoại, media, client, 11 tiêu chí đầu-cuối, tính năng bạn bè/hồ sơ và nhóm:
 
 ```powershell
 mvn -q test
@@ -232,7 +232,7 @@ Phân công agent và các quyết định tích hợp nằm tại [`docs/agent-
 
 - **Tên hiển thị** (`Tên hiển thị`): 1–30 ký tự Unicode (đếm theo code point, một emoji là một ký tự) sau khi bỏ khoảng trắng đầu/cuối, không chứa ký tự điều khiển. Mặc định là username. Giá trị sai bị server từ chối với `INVALID_PROFILE`.
 - **Đổi ảnh đại diện**: GUI cắt và thu ảnh thành PNG 128×128, tối đa 256 KB, rồi gửi qua kênh truyền file TLS sẵn có vào hội thoại `avatar:<username>`. Server kiểm tra khi nhận xong: phải là PNG (đúng chữ ký 8 byte) và IHDR khai báo rộng/cao tối đa 128, nếu không trả `FILE_INVALID` và xóa file. Sau đó client gửi `profile_update`. Chưa có ảnh thì vẫn hiện chữ cái đại diện.
-- Tên hiển thị, ảnh đại diện và ảnh bìa hiển thị cho mọi người đăng nhập (kể cả khi chưa là bạn): trong nhóm và trong kết quả tìm kiếm. Server gửi hồ sơ mới tới mọi người đang online ngay khi đổi, và gửi hồ sơ đã chỉnh sửa của những người khác khi bạn đăng nhập. Chỉ chủ tài khoản mới đổi được ảnh; tải lên `avatar:<người khác>` bị từ chối với `NOT_MEMBER`.
+- Tên hiển thị và ảnh đại diện hiển thị cho mọi người đăng nhập (kể cả khi chưa là bạn): trong nhóm và trong kết quả tìm kiếm. Ảnh bìa cũng công khai nhưng chỉ hiện trong cửa sổ hồ sơ. Server gửi hồ sơ mới tới mọi người đang online ngay khi đổi, và gửi hồ sơ đã chỉnh sửa của những người khác khi bạn đăng nhập. Chỉ chủ tài khoản mới đổi được ảnh; tải lên `avatar:<người khác>` bị từ chối với `NOT_MEMBER`.
 - Dữ liệu lưu tại `data/profiles.json` và `data/friends.json`, ghi qua file tạm rồi đổi tên nguyên tử. Ảnh bìa và ảnh album là file trong `data/files/` như mọi file khác; ảnh album có thêm `caption` trong metadata. Thư mục `data/` đã nằm trong `.gitignore`.
 
 **Trang hồ sơ** (cửa sổ **Thông tin tài khoản**, xem hồ sơ của mình và của người khác)
@@ -255,14 +255,14 @@ Phân công agent và các quyết định tích hợp nằm tại [`docs/agent-
 - `profile` (dòng công khai) có thêm `coverFileId`, nên ảnh bìa đi cùng tên và ảnh đại diện; dòng này không bao giờ mang ngày sinh, giới tính hay giới thiệu.
 - Client gửi `profile_request` với `to` là username; server trả `profile_info` gồm `username`, `displayName`, `avatarFileId`, `coverFileId` và `relation` (`self`, `friends`, `incoming`, `outgoing`, `none`). Ai cũng xin được hồ sơ (khác với quan hệ bạn bè, không cần là bạn); `birthDate`, `gender` và `bio` chỉ có khi người xin là chủ hoặc bạn bè, còn lại là null. Username không tồn tại trả `USER_NOT_FOUND`.
 - `profile_update` nhận thêm các trường tùy chọn: `birthDate` (`yyyy-MM-dd`, từ 1900-01-01 đến hôm nay theo đồng hồ server), `gender` (`male`, `female` hoặc `other`), `bio` (tối đa 100 code point sau khi bỏ khoảng trắng đầu/cuối, không có ký tự điều khiển) và `coverFileId`. Trường vắng mặt (null) giữ nguyên; `""` xóa `birthDate`, `gender` hoặc `bio`. Giá trị sai, hoặc `avatarFileId`/`coverFileId` không phải file kind `avatar`/`cover` do chính mình tải lên, trả `INVALID_PROFILE`. Khi thành công, `profile` công khai gửi tới mọi người đang online.
-- `file_start` và `file_info` có `caption` tùy chọn: tối đa 200 code point sau khi `strip()`, không có ký tự điều khiển; chuỗi rỗng coi như không có chú thích. Chú thích sai trả `FILE_INVALID`.
+- `file_start` và `file_info` có `caption` tùy chọn: tối đa 200 code point sau khi `strip()`, không có ký tự điều khiển; chuỗi rỗng coi như không có chú thích. Chỉ upload vào album mới dùng `caption`: chú thích sai trả `FILE_INVALID`; upload khác bỏ qua trường này.
 - Album `album:<username>` (không phải hội thoại chat): chỉ chủ album gửi `file_start` với kind `image`, tối đa 10 MB (`10 * 1024 * 1024`); người khác trả `NOT_MEMBER`, kind khác trả `FILE_INVALID`, quá dung lượng trả `FILE_TOO_LARGE`. Upload xong không phát vào chat, người gửi chỉ nhận thông báo hoàn tất. `file_list_request` và `file_get` trên album: chủ album hoặc bạn bè được xem (danh sách tối đa 200 mục mới nhất, kết thúc bằng `file_list_end`); người khác trả `NOT_FRIENDS`.
 - Ảnh bìa: `file_start` với kind `cover` và `to` là `avatar:<username>` (chủ tài khoản), tối đa 512 KB (`512 * 1024`, `FILE_TOO_LARGE` nếu quá), PNG có IHDR rộng tối đa 960 và cao tối đa 320. Không phải PNG hoặc vượt kích thước trả `FILE_INVALID`.
 - `file_delete` với `fileId` xóa một ảnh trong album của chính mình và nhận `file_deleted` với cùng `fileId`. Lỗi: `NOT_MEMBER` (không phải chủ album), `FILE_INVALID` (file không phải ảnh album, không tồn tại hoặc không xóa được). Sau khi xóa, `file_get` trả `FILE_NOT_FOUND`.
 
 **Kiểm thử**
 
-- `mvn -q test` trên nhánh này: **530 test, 0 failure** (đếm từ `target/surefire-reports`), khớp với con số ở mục 9.
+- `mvn -q test` trên nhánh này: **535 test, 0 failure** (đếm từ `target/surefire-reports`), khớp với con số ở mục 9.
 - Test mới cho tính năng này: `ChatServerFriendTest`, `ChatServerProfileTest`, `ChatClientExtTest`, `ChatStateTest`, `AvatarImagesTest`.
 - Chưa kiểm tra bằng tay: các thao tác GUI của kết bạn, hủy kết bạn, đăng xuất, tìm kiếm và hồ sơ. Trạng thái nằm tại [`docs/acceptance-zalo.md`](docs/acceptance-zalo.md) (**Chờ kiểm tra thủ công**).
 
