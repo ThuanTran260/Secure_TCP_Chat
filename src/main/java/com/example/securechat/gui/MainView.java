@@ -24,6 +24,7 @@ public final class MainView extends BorderPane {
     private final ChatClient client;
     private final String me;
     private final Executor work;
+    private final Runnable onLogout;
     private final ExecutorService commands = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "chat-ui-send"); thread.setDaemon(true); return thread;
     });
@@ -73,8 +74,8 @@ public final class MainView extends BorderPane {
     private long recordStarted;
     private String recordConversation;
 
-    public MainView(ChatClient client, String me, Executor work) {
-        this.client = client; this.me = me; this.work = work; state = new ChatState(me);
+    public MainView(ChatClient client, String me, Executor work, Runnable onLogout) {
+        this.client = client; this.me = me; this.work = work; this.onLogout = onLogout; state = new ChatState(me);
         meKey = me.trim().toLowerCase(Locale.ROOT);
         String cacheName = me.replaceAll("[^\\p{L}\\p{N}_-]", "_");
         cache = new MediaCache(Path.of(System.getProperty("java.io.tmpdir"), "securechat-cache", cacheName.isBlank() ? "user" : cacheName));
@@ -100,8 +101,10 @@ public final class MainView extends BorderPane {
         conversations.getSelectionModel().selectedItemProperty().addListener((observable, previous, selected) -> {
             if (!refreshing && selected != null && !selected.id().equals(opened)) open(selected.id());
         });
+        Button logout = new Button("Đăng xuất"); logout.getStyleClass().add("small-button"); logout.setOnAction(event -> confirmLogout());
+        VBox.setMargin(logout, new Insets(12, 20, 0, 20));
         Label encrypted = new Label("◈  Kết nối được bảo vệ bằng TLS"); encrypted.getStyleClass().add("sidebar-footer");
-        sidebar.getChildren().addAll(profile, requests, section, conversations, encrypted); setLeft(sidebar);
+        sidebar.getChildren().addAll(profile, requests, section, conversations, logout, encrypted); setLeft(sidebar);
         title.getStyleClass().add("chat-title"); subtitle.getStyleClass().add("muted");
         VBox heading = new VBox(5, title, subtitle); HBox.setHgrow(heading, Priority.ALWAYS);
         Label shield = new Label("TLS"); shield.getStyleClass().add("tls-badge");
@@ -359,6 +362,14 @@ public final class MainView extends BorderPane {
                 yes, new ButtonType("Hủy", ButtonBar.ButtonData.CANCEL_CLOSE));
         confirm.initOwner(getScene().getWindow()); confirm.setTitle("Hủy kết bạn"); confirm.setHeaderText(null);
         confirm.showAndWait().filter(button -> button == yes).ifPresent(button -> run(() -> client.removeFriend(peer)));
+    }
+
+    private void confirmLogout() {
+        ButtonType yes = new ButtonType("Đăng xuất", ButtonBar.ButtonData.OK_DONE);
+        Alert confirm = new Alert(Alert.AlertType.CONFIRMATION, "Bạn có chắc muốn đăng xuất?",
+                yes, new ButtonType("Hủy", ButtonBar.ButtonData.CANCEL_CLOSE));
+        confirm.initOwner(getScene().getWindow()); confirm.setTitle("Đăng xuất"); confirm.setHeaderText(null);
+        confirm.showAndWait().filter(button -> button == yes).ifPresent(button -> onLogout.run());
     }
 
     private void openProfile() {
