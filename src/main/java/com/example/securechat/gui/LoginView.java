@@ -46,11 +46,9 @@ public final class LoginView extends HBox {
         brand.setPrefWidth(420);
         Label icon = new Label("S"); icon.getStyleClass().add("brand-icon");
         Label title = new Label("Gần nhau hơn,\nqua từng tin nhắn."); title.getStyleClass().add("brand-title");
-        Label caption = new Label("Kết nối bạn bè. Chia sẻ khoảnh khắc.\nTrò chuyện an toàn trên kết nối TLS.");
+        Label caption = new Label("Kết nối bạn bè. Chia sẻ khoảnh khắc.");
         caption.getStyleClass().add("brand-caption"); caption.setWrapText(true);
-        Region spacer = new Region(); VBox.setVgrow(spacer, Priority.ALWAYS);
-        Label secure = new Label("●  TCP / TLS 1.2 & 1.3"); secure.getStyleClass().add("brand-caption");
-        brand.getChildren().addAll(icon, title, caption, spacer, secure);
+        brand.getChildren().addAll(icon, title, caption);
         VBox form = new VBox(12); form.setAlignment(Pos.CENTER_LEFT); form.setPadding(new Insets(38, 48, 38, 48));
         form.setMaxWidth(620); HBox.setHgrow(form, Priority.ALWAYS);
         Label heading = new Label("Secure Chat"); heading.getStyleClass().add("login-title");

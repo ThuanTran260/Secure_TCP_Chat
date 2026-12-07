@@ -9,10 +9,12 @@ import javafx.scene.layout.*;
 import javafx.scene.text.TextFlow;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
+import java.util.function.Consumer;
 
 public final class MessageBubbles {
     private MessageBubbles() {}
-    public static Node create(ChatState.Entry entry, boolean group, MediaBubbles media, ChatState state, AvatarImages avatars) {
+    public static Node create(ChatState.Entry entry, boolean group, MediaBubbles media, ChatState state, AvatarImages avatars,
+                              Consumer<String> openProfile) {
         ChatMessage message = entry.message();
         if (message.messageType().orElse(null) == MessageType.GROUP_NOTICE) return notice(message.getContent());
         VBox bubble = new VBox(7); bubble.getStyleClass().addAll("message-bubble", entry.mine() ? "message-mine" : "message-other");
@@ -30,7 +32,11 @@ public final class MessageBubbles {
         HBox row = new HBox(8); row.getStyleClass().add("message-row");
         row.setAlignment(entry.mine() ? Pos.TOP_RIGHT : Pos.TOP_LEFT);
         if (!entry.mine() && group) {
-            row.getChildren().add(avatars.avatar(state, message.getFrom(), 32));
+            // A holder of its own keeps the click handler when refreshSender swaps the avatar.
+            StackPane sender = new StackPane(avatars.avatar(state, message.getFrom(), 32));
+            sender.getStyleClass().add("bubble-sender"); sender.setMaxHeight(Region.USE_PREF_SIZE);
+            MainView.onClick(() -> openProfile.accept(message.getFrom()), sender);
+            row.getChildren().add(sender);
             row.getProperties().put(SENDER, message.getFrom()); row.getProperties().put(SENDER_LABEL, from);
             row.getProperties().put(SENDER_SIGNATURE, signature(state, avatars, message.getFrom()));
         }
@@ -54,7 +60,7 @@ public final class MessageBubbles {
         if (signature.equals(row.getProperties().get(SENDER_SIGNATURE))) return;
         row.getProperties().put(SENDER_SIGNATURE, signature);
         ((Label) row.getProperties().get(SENDER_LABEL)).setText(state.displayName(user));
-        box.getChildren().set(0, avatars.avatar(state, user, 32));
+        ((StackPane) box.getChildren().get(0)).getChildren().setAll(avatars.avatar(state, user, 32));
     }
     /** A group event such as "an đã rời nhóm": one centred muted line, no avatar or bubble. */
     static Node notice(String text) {

@@ -7,6 +7,7 @@ import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.*;
 import javafx.scene.layout.*;
+import javafx.stage.Modality;
 import javafx.stage.Window;
 
 /** Search by exact ID (username) or by name and send friend requests; stays open while results arrive. */
@@ -15,14 +16,17 @@ public final class AddFriendDialog extends Dialog<Void> {
     private final ChatState state;
     private final AvatarImages avatars;
     private final Consumer<MainView.Work> runner;
+    private final Consumer<String> openProfile;
     private final TextField query = new TextField();
     private final VBox results = new VBox(8);
     /** Results are hidden until the first search of each opening, so stale ones from earlier are not shown. */
     private boolean searched;
 
-    public AddFriendDialog(Window owner, ChatClient client, ChatState state, AvatarImages avatars, Consumer<MainView.Work> runner) {
-        this.client = client; this.state = state; this.avatars = avatars; this.runner = runner;
-        initOwner(owner); setTitle("Thêm bạn"); setHeaderText("Thêm bạn");
+    public AddFriendDialog(Window owner, ChatClient client, ChatState state, AvatarImages avatars, Consumer<MainView.Work> runner,
+                           Consumer<String> openProfile) {
+        this.client = client; this.state = state; this.avatars = avatars; this.runner = runner; this.openProfile = openProfile;
+        // Not modal, so the profile window opened from a result row can be used.
+        initOwner(owner); initModality(Modality.NONE); setTitle("Thêm bạn"); setHeaderText("Thêm bạn");
         getDialogPane().getStylesheets().add(ChatApp.class.getResource("zalo.css").toExternalForm());
         query.setPromptText("Tìm theo ID hoặc tên"); query.setOnAction(event -> search()); HBox.setHgrow(query, Priority.ALWAYS);
         Button find = new Button("Tìm"); find.getStyleClass().add("primary-button"); find.setOnAction(event -> search());
@@ -78,7 +82,9 @@ public final class AddFriendDialog extends Dialog<Void> {
             if ("incoming".equals(relation)) runner.accept(() -> client.respondFriendRequest(hit.username(), true));
             else runner.accept(() -> client.sendFriendRequest(hit.username()));
         });
-        HBox row = new HBox(10, avatars.avatar(hit.username(), name, known.avatarFileId(), 40), text, action);
+        Node photo = avatars.avatar(hit.username(), name, known.avatarFileId(), 40);
+        MainView.onClick(() -> openProfile.accept(hit.username()), photo, text);
+        HBox row = new HBox(10, photo, text, action);
         row.setAlignment(Pos.CENTER_LEFT); row.getStyleClass().add("friend-row");
         return row;
     }

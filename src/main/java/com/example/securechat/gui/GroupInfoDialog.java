@@ -35,6 +35,7 @@ public final class GroupInfoDialog extends Dialog<Void> {
     private final MediaCache cache;
     private final String groupId;
     private final Consumer<MainView.Work> runner;
+    private final Consumer<String> openProfile;
     private final Label name = new Label();
     private final Label count = new Label();
     private final Button rename = new Button("Đổi tên nhóm");
@@ -50,9 +51,10 @@ public final class GroupInfoDialog extends Dialog<Void> {
     private List<ChatState.SharedFile> shownFiles;
 
     public GroupInfoDialog(Window owner, ChatClient client, ChatState state, AvatarImages avatars, MediaCache cache,
-                           String groupId, Consumer<MainView.Work> runner, Executor work, Consumer<Throwable> errors) {
+                           String groupId, Consumer<MainView.Work> runner, Executor work, Consumer<Throwable> errors,
+                           Consumer<String> openProfile) {
         this.client = client; this.state = state; this.avatars = avatars; this.cache = cache; this.groupId = groupId;
-        this.runner = runner;
+        this.runner = runner; this.openProfile = openProfile;
         initOwner(owner); initModality(Modality.NONE); setTitle("Thông tin nhóm");
         getDialogPane().getStylesheets().add(ChatApp.class.getResource("zalo.css").toExternalForm());
         getDialogPane().getButtonTypes().add(new ButtonType("Đóng", ButtonBar.ButtonData.CANCEL_CLOSE));
@@ -133,7 +135,9 @@ public final class GroupInfoDialog extends Dialog<Void> {
         Label title = new Label(state.displayName(member)); title.getStyleClass().add("conversation-title"); title.setMinWidth(0);
         Label handle = new Label("@" + member); handle.getStyleClass().add("muted");
         VBox text = new VBox(3, title, handle); HBox.setHgrow(text, Priority.ALWAYS); text.setMinWidth(0);
-        HBox row = new HBox(10, avatars.avatar(state, member, 40), text);
+        Node photo = avatars.avatar(state, member, 40);
+        MainView.onClick(() -> openProfile.accept(member), photo, text);
+        HBox row = new HBox(10, photo, text);
         row.setAlignment(Pos.CENTER_LEFT); row.getStyleClass().add("friend-row");
         if (owner) { Label badge = new Label("Trưởng nhóm"); badge.getStyleClass().add("owner-badge"); row.getChildren().add(badge); }
         if (iOwn && !member.equalsIgnoreCase(state.me())) {

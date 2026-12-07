@@ -8,8 +8,10 @@ import javafx.animation.*;
 import javafx.application.Platform;
 import javafx.collections.FXCollections;
 import javafx.geometry.*;
+import javafx.scene.Cursor;
 import javafx.scene.Node;
 import javafx.scene.control.*;
+import javafx.scene.image.Image;
 import javafx.scene.layout.*;
 import javafx.stage.FileChooser;
 import javafx.util.Duration;
@@ -56,6 +58,11 @@ public final class MainView extends BorderPane {
     private final String meKey;
     private AddFriendDialog addFriend;
     private final Map<String, GroupInfoDialog> groupInfos = new HashMap<>();
+    private final Map<String, ProfileWindow> profileWindows = new HashMap<>();
+    /** Owns the large-photo windows of the profile pages, so switching conversation leaves them open. */
+    private MediaBubbles profileMedia;
+    /** The other user of the open DM; null for a group or when nothing is open. */
+    private String headerPeer;
     private boolean strangerDm;
     private final VoiceRecorder recorder = new VoiceRecorder();
     private final Set<String> requestedHistory = new HashSet<>();
@@ -90,7 +97,7 @@ public final class MainView extends BorderPane {
         profileName.getStyleClass().add("profile-name"); profileName.setMaxWidth(Double.MAX_VALUE);
         profileHandle.getStyleClass().add("profile-status");
         VBox profileText = new VBox(4, profileName, profileHandle); HBox.setHgrow(profileText, Priority.ALWAYS); profileText.setMinWidth(0);
-        for (Node clickable : List.of(profileAvatar, profileText)) { clickable.setOnMouseClicked(event -> openProfile()); clickable.setCursor(javafx.scene.Cursor.HAND); }
+        onClick(() -> openProfile(me), profileAvatar, profileText);
         Tooltip.install(profileText, new Tooltip("Hồ sơ của tôi"));
         Button addFriendButton = new Button("Thêm bạn"); addFriendButton.getStyleClass().add("small-button"); addFriendButton.setOnAction(event -> openAddFriend());
         Button group = new Button("＋"); group.getStyleClass().add("round-button"); group.setTooltip(new Tooltip("Tạo nhóm")); group.setAccessibleText("Tạo nhóm");
@@ -107,15 +114,14 @@ public final class MainView extends BorderPane {
             if (!refreshing && selected != null && !selected.id().equals(opened)) open(selected.id());
         });
         Button logout = new Button("Đăng xuất"); logout.getStyleClass().add("small-button"); logout.setOnAction(event -> confirmLogout());
-        VBox.setMargin(logout, new Insets(12, 20, 0, 20));
-        Label encrypted = new Label("◈  Kết nối được bảo vệ bằng TLS"); encrypted.getStyleClass().add("sidebar-footer");
-        sidebar.getChildren().addAll(profile, requests, section, conversations, logout, encrypted); setLeft(sidebar);
+        VBox.setMargin(logout, new Insets(12, 20, 16, 20));
+        sidebar.getChildren().addAll(profile, requests, section, conversations, logout); setLeft(sidebar);
         title.getStyleClass().add("chat-title"); subtitle.getStyleClass().add("muted");
         VBox heading = new VBox(5, title, subtitle); HBox.setHgrow(heading, Priority.ALWAYS);
-        Label shield = new Label("TLS"); shield.getStyleClass().add("tls-badge");
         info.getStyleClass().add("header-info-button"); info.setTooltip(new Tooltip("Thông tin nhóm")); info.setAccessibleText("Thông tin nhóm");
         info.setOnAction(event -> openGroupInfo()); info.setManaged(false); info.setVisible(false);
-        HBox header = new HBox(14, headerAvatar, heading, info, shield); header.setAlignment(Pos.CENTER_LEFT); header.getStyleClass().add("chat-header");
+        onClick(this::openHeader, headerAvatar, title);
+        HBox header = new HBox(14, headerAvatar, heading, info); header.setAlignment(Pos.CENTER_LEFT); header.getStyleClass().add("chat-header");
         banner.getStyleClass().add("connection-banner"); banner.setWrapText(true); banner.setMaxWidth(Double.MAX_VALUE); banner.setManaged(false); banner.setVisible(false);
         VBox top = new VBox(header, banner);
         BorderPane conversationPane = new BorderPane(); conversationPane.setTop(top);
@@ -194,6 +200,7 @@ public final class MainView extends BorderPane {
             if (selected == null) { showNothingOpen(); return; }
             conversations.getSelectionModel().select(selected);
             String peer = ConversationCell.peer(selected, meKey);
+            headerPeer = peer;
             title.setText(selected.title());
             subtitle.setText(selected.group() ? selected.members().size() + " thành viên" : state.isOnline(peer) ? "Đang hoạt động" : "Không hoạt động");
             headerAvatar.getChildren().setAll(peer == null ? Avatars.circle(selected.title(), 42) : avatars.avatar(state, peer, 42));
@@ -207,7 +214,7 @@ public final class MainView extends BorderPane {
                 LocalDate day = timestamp == null ? LocalDate.now() : Instant.ofEpochMilli(timestamp).atZone(ZoneId.systemDefault()).toLocalDate();
                 if (!day.equals(previous)) { nodes.add(MessageBubbles.daySeparator(day)); previous = day; }
                 if (media != null) {
-                    Node bubble = bubbles.computeIfAbsent(entry.message(), unused -> MessageBubbles.create(entry, selected.group(), media, state, avatars));
+                    Node bubble = bubbles.computeIfAbsent(entry.message(), unused -> MessageBubbles.create(entry, selected.group(), media, state, avatars, this::openProfile));
                     MessageBubbles.refreshSender(bubble, state, avatars);
                     nodes.add(bubble);
                 }
@@ -228,7 +235,7 @@ public final class MainView extends BorderPane {
     private void showNothingOpen() {
         // The bubbles are about to be replaced, so their players and preview windows would be unreachable.
         if (opened != null && media != null) { media.dispose(); bubbles.clear(); createMedia(); }
-        opened = null; strangerDm = false;
+        opened = null; strangerDm = false; headerPeer = null;
         conversations.getSelectionModel().clearSelection();
         title.setText(""); subtitle.setText(""); headerAvatar.getChildren().clear(); info.setManaged(false); info.setVisible(false);
         VBox placeholder = new VBox(new Label("Chọn một cuộc trò chuyện để bắt đầu"));
@@ -381,18 +388,37 @@ public final class MainView extends BorderPane {
         confirm.showAndWait().filter(button -> button == yes).ifPresent(button -> onLogout.run());
     }
 
-    private void openProfile() {
-        new ProfileDialog(getScene().getWindow(), state, avatars, me).showAndWait().ifPresent(result -> run(() -> ProfileDialog.apply(client, result)));
+    /** The profile page of one user; there is at most one window per user. */
+    void openProfile(String username) {
+        if (disposed || username == null) return;
+        profileWindows.computeIfAbsent(username.trim().toLowerCase(Locale.ROOT), user -> new ProfileWindow(
+                getScene().getWindow(), client, state, avatars, cache, meKey, user, this::run,
+                peer -> open(ConversationIds.dm(meKey, peer)), this::confirmUnfriend, this::previewPhoto)).show();
+    }
+
+    private void previewPhoto(Image image, String title) {
+        if (profileMedia == null) profileMedia = new MediaBubbles(client, cache, work, getScene().getWindow(),
+                failure -> { if (!disposed) showError(failure); });
+        profileMedia.preview(image, title);
+    }
+
+    private void openHeader() {
+        if (headerPeer != null) openProfile(headerPeer); else openGroupInfo();
+    }
+
+    /** Makes plain nodes behave as links. */
+    static void onClick(Runnable action, Node... nodes) {
+        for (Node node : nodes) { node.setOnMouseClicked(event -> action.run()); node.setCursor(Cursor.HAND); }
     }
 
     private void openAddFriend() {
-        if (addFriend == null) addFriend = new AddFriendDialog(getScene().getWindow(), client, state, avatars, this::run);
+        if (addFriend == null) addFriend = new AddFriendDialog(getScene().getWindow(), client, state, avatars, this::run, this::openProfile);
         if (addFriend.isShowing()) addFriend.getDialogPane().getScene().getWindow().requestFocus(); else addFriend.show();
     }
     private void openGroupInfo() {
         if (opened == null || !ConversationIds.isGroup(opened)) return;
         GroupInfoDialog dialog = groupInfos.computeIfAbsent(opened, id -> new GroupInfoDialog(getScene().getWindow(), client, state, avatars, cache, id,
-                this::run, work, failure -> { if (!disposed) showError(failure); }));
+                this::run, work, failure -> { if (!disposed) showError(failure); }, this::openProfile));
         if (dialog.isShowing()) dialog.getDialogPane().getScene().getWindow().requestFocus(); else dialog.show();
     }
 
@@ -425,6 +451,9 @@ public final class MainView extends BorderPane {
         };
     }
     private void closeRecorder() { Thread close = new Thread(recorder::close, "recorder-close"); close.setDaemon(true); close.start(); }
-    public void dispose() { disposed = true; groupInfos.values().forEach(Dialog::hide); commands.shutdownNow(); recordTimer.stop(); if (media != null) media.dispose(); closeRecorder(); }
+    public void dispose() {
+        disposed = true; groupInfos.values().forEach(Dialog::hide); profileWindows.values().forEach(ProfileWindow::close);
+        commands.shutdownNow(); recordTimer.stop(); if (media != null) media.dispose(); if (profileMedia != null) profileMedia.dispose(); closeRecorder();
+    }
     @FunctionalInterface interface Work { void run() throws Exception; }
 }

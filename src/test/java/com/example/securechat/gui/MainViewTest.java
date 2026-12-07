@@ -1,15 +1,22 @@
 package com.example.securechat.gui;
 
+import com.example.securechat.client.ClientConfig;
 import com.example.securechat.model.ChatMessage;
 import com.example.securechat.testsupport.ChatPeers;
 import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import javafx.application.Platform;
+import javafx.scene.Node;
+import javafx.scene.Parent;
 import javafx.scene.Scene;
+import javafx.scene.control.Labeled;
 import javafx.scene.control.ListView;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.image.ImageView;
@@ -87,6 +94,39 @@ class MainViewTest {
                 assertFalse(fx(() -> showing("picture.png")), "Media of a removed DM must be released");
             } finally { runFx(view::dispose); }
         }
+    }
+
+    @Test void noTlsTextInViews() throws Exception {
+        try (ChatPeers env = ChatPeers.withFriends(dir.resolve("data"), "an", "binh")) {
+            var an = env.login("an");
+            MainView view = openDm(an);
+            try {
+                List<String> shown = fx(() -> {
+                    List<String> texts = new ArrayList<>(shownTexts(view));
+                    texts.addAll(shownTexts(new LoginView(IO, ClientConfig.fromArgs(List.of()), (client, user) -> { })));
+                    return texts;
+                });
+                assertTrue(shown.contains("Đăng nhập") && shown.contains("Đăng xuất"), "Both views must be walked: " + shown);
+                assertEquals(List.of(), shown.stream().filter(text -> text.contains("TLS")).toList());
+            } finally { runFx(view::dispose); }
+        }
+    }
+
+    /** Every Labeled text of a view as shown in a window, including what control skins hold. */
+    private static List<String> shownTexts(Parent view) {
+        Scene scene = view.getScene() != null ? view.getScene() : new Scene(view, 1000, 700);
+        Stage stage = new Stage(); stage.setScene(scene); stage.show();
+        try {
+            view.applyCss(); view.layout();
+            return nodes(view).stream().filter(Labeled.class::isInstance).map(node -> ((Labeled) node).getText())
+                    .filter(Objects::nonNull).toList();
+        } finally { stage.hide(); }
+    }
+
+    private static List<Node> nodes(Node root) {
+        List<Node> found = new ArrayList<>(List.of(root));
+        if (root instanceof Parent parent) parent.getChildrenUnmodifiable().forEach(child -> found.addAll(nodes(child)));
+        return found;
     }
 
     private static boolean showing(String title) {
