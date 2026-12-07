@@ -13,12 +13,14 @@ import javafx.scene.control.*;
 import javafx.scene.layout.*;
 import javafx.stage.FileChooser;
 import javafx.util.Duration;
+import java.io.File;
 import java.nio.file.*;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Function;
 
 public final class MainView extends BorderPane {
     private final ChatClient client;
@@ -64,6 +66,8 @@ public final class MainView extends BorderPane {
     private final MediaCache cache;
     private final Timeline recordTimer;
     private MediaBubbles media;
+    /** Shows the attachment chooser (null result = cancelled); tests replace it, the native dialog cannot be driven. */
+    Function<FileChooser, File> openDialog = chooser -> chooser.showOpenDialog(getScene().getWindow());
     /** The conversation shown, or null when none is open. */
     private String opened;
     private boolean refreshing;
@@ -241,13 +245,15 @@ public final class MainView extends BorderPane {
         });
     }
 
-    private void chooseAttachment(String category) {
+    void chooseAttachment(String category) {
         if (opened == null || disconnected || strangerDm) return;
+        // Taken before the dialog: its nested event loop may close this conversation, and null means the lobby.
+        String conversation = opened;
         FileChooser chooser = new FileChooser(); chooser.setTitle("Chọn " + category.toLowerCase(Locale.ROOT));
         if (category.equals("Ảnh")) chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("Ảnh", "*.png", "*.jpg", "*.jpeg", "*.gif", "*.bmp"));
         if (category.equals("Video")) chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("Video (MP4, MOV)", "*.mp4", "*.m4v", "*.mov"));
-        java.io.File file = chooser.showOpenDialog(getScene().getWindow());
-        if (file != null) upload(opened, file.toPath(), AttachmentKinds.kindFor(file.getName()), false);
+        File file = openDialog.apply(chooser);
+        if (file != null) upload(conversation, file.toPath(), AttachmentKinds.kindFor(file.getName()), false);
     }
 
     private void upload(String conversation, Path path, String kind, boolean deleteAfter) {

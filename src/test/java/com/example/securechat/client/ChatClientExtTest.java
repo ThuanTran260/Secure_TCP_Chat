@@ -81,6 +81,17 @@ class ChatClientExtTest {
         }
     }
 
+    @Test void uploadWithoutConversationRejectedLocally() throws Exception {
+        try (ChatPeers env = new ChatPeers(dir.resolve("data"))) {
+            var an = env.login("an");
+            var chi = env.login("chi");
+            Path source = Files.write(dir.resolve("private.txt"), new byte[] {1, 2, 3});
+            var error = assertThrows(NullPointerException.class, () -> an.client.uploadFile(null, source, "file"));
+            assertEquals("conversationId is required; pass \"lobby\" to upload there", error.getMessage());
+            chi.assertNoMessage(m -> "message".equals(m.getType()));
+        }
+    }
+
     @Test void pendingDownloadFailsOnClose() throws Exception {
         try (ControlledTlsServer server = new ControlledTlsServer(); ChatClient client = new ChatClient(TestTls.client())) {
             client.connect("localhost", server.port(), Protocol.CONNECT_TIMEOUT_MS);

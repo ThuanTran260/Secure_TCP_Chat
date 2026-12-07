@@ -310,6 +310,8 @@ public final class ChatClient implements AutoCloseable {
 
     /** Sends chunks on the caller's thread; text sends may continue between chunks. */
     public String uploadFile(String conversationId, Path file, String kind) throws IOException {
+        // The server reads a missing conversation as the lobby, which would publish the file to everyone.
+        Objects.requireNonNull(conversationId, "conversationId is required; pass \"lobby\" to upload there");
         long size = Files.size(file);
         if (size > Protocol.MAX_FILE_BYTES) {
             throw new IllegalArgumentException("File vượt quá 25 MB");

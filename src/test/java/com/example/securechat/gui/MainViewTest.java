@@ -1,0 +1,80 @@
+package com.example.securechat.gui;
+
+import com.example.securechat.model.ChatMessage;
+import com.example.securechat.testsupport.ChatPeers;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import javafx.application.Platform;
+import javafx.scene.Scene;
+import javafx.scene.control.ListView;
+import javafx.scene.layout.Pane;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
+import static com.example.securechat.gui.VideoPlayerTest.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+/** The real view on a real client and server; server lines are handed to it the way ChatApp does. */
+@Timeout(45)
+class MainViewTest {
+    private static final ExecutorService IO = Executors.newCachedThreadPool(r -> { Thread t = new Thread(r, "test-view-io"); t.setDaemon(true); return t; });
+    @TempDir Path dir;
+
+    @BeforeAll static void toolkit() {
+        try { Platform.startup(() -> {}); } catch (IllegalStateException alreadyStarted) { }
+        // Closing the last window must not shut the shared toolkit down for the tests that follow.
+        runFx(() -> Platform.setImplicitExit(false));
+    }
+
+    @AfterAll static void stopIo() { IO.shutdownNow(); }
+
+    @Test void attachmentStaysInItsConversationWhenUnfriendedWhileChoosing() throws Exception {
+        try (ChatPeers env = ChatPeers.withFriends(dir.resolve("data"), "an", "binh")) {
+            var an = env.login("an");
+            var binh = env.login("binh");
+            var chi = env.login("chi");
+            Path secret = Files.write(dir.resolve("secret.txt"), new byte[] {1, 2, 3});
+            MainView view = openDm(an);
+            try {
+                runFx(() -> {
+                    // The native chooser runs a nested event loop, so server lines arrive while it is open.
+                    view.openDialog = chooser -> {
+                        try {
+                            binh.client.removeFriend("an");
+                            view.onMessage(an.await(m -> "friend".equals(m.getType()) && "none".equals(m.getRelation())));
+                        } catch (Exception e) { throw new AssertionError(e); }
+                        return secret.toFile();
+                    };
+                    view.chooseAttachment("File");
+                });
+                ChatMessage answer = an.await(m -> "error".equals(m.getType()) || "message".equals(m.getType()));
+                assertEquals("error NOT_FRIENDS dm:an:binh", answer.getType() + " " + answer.getContent() + " " + answer.getTo());
+                chi.assertNoMessage(m -> "message".equals(m.getType()));
+            } finally { runFx(view::dispose); }
+        }
+    }
+
+    /** A view for {@code an} with the friend {@code binh}'s DM opened through the sidebar. */
+    private MainView openDm(ChatPeers.Peer an) {
+        String tmp = System.getProperty("java.io.tmpdir");
+        return fx(() -> {
+            System.setProperty("java.io.tmpdir", dir.toString()); // keeps the media cache inside the test directory
+            try {
+                MainView view = new MainView(an.client, "an", IO, () -> { });
+                new Scene(view, 1000, 700);
+                view.onMessage(ChatMessage.friend("binh", "Bình", null, "friends"));
+                conversationList(view).getSelectionModel().select(0);
+                return view;
+            } finally { System.setProperty("java.io.tmpdir", tmp); }
+        });
+    }
+
+    private static ListView<?> conversationList(MainView view) {
+        return ((Pane) view.getLeft()).getChildren().stream().filter(ListView.class::isInstance)
+                .map(node -> (ListView<?>) node).findFirst().orElseThrow();
+    }
+}
