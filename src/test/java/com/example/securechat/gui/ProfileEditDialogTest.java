@@ -229,6 +229,32 @@ class ProfileEditDialogTest {
         } finally { runFx(dialog::close); }
     }
 
+    @Test void avatarFailuresAreReportedAndLeaveNothingToSave() throws Exception {
+        Path large = dir.resolve("large.png");
+        try (RandomAccessFile file = new RandomAccessFile(large.toFile(), "rw")) {
+            file.setLength(15L * 1024 * 1024 + 1);
+        }
+        Path text = Files.writeString(dir.resolve("text.png"), "not an image");
+        Queue<Runnable> held = new ArrayDeque<>();
+        ProfileEditDialog dialog = shownDialog(held);
+        try {
+            assertAvatarRefused(dialog, held, large, "Ảnh quá lớn (tối đa 15 MB)");
+            assertAvatarRefused(dialog, held, text, "Tệp không phải ảnh hợp lệ");
+        } finally { runFx(dialog::close); }
+    }
+
+    private static void assertAvatarRefused(ProfileEditDialog dialog, Queue<Runnable> held, Path picked, String message) {
+        runFx(() -> dialog.pickAvatar(picked));
+        held.remove().run();
+        runFx(() -> {
+            assertTrue(texts(dialog).contains(message), texts(dialog).toString());
+            assertNull(result(dialog).avatarPng());
+            assertTrue(button(dialog, "Lưu").isDisabled(), "Nothing has changed");
+            assertFalse(button(dialog, "Đổi ảnh đại diện").isDisabled());
+            assertFalse(button(dialog, "Đổi ảnh bìa").isDisabled());
+        });
+    }
+
     @Test void resultForAClosedDialogIsDropped() throws Exception {
         Queue<Runnable> held = new ArrayDeque<>();
         ProfileEditDialog dialog = shownDialog(held);
