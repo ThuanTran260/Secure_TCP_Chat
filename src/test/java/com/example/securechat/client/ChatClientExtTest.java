@@ -373,4 +373,81 @@ class ChatClientExtTest {
             assertEquals(List.of("an"), info.getMembers());
         }
     }
+
+    @Test void profileRequestRoundTrip() throws Exception {
+        try (ChatPeers env = peersWithFriendPairs("an", "binh")) {
+            var an = env.login("an");
+            var binh = env.login("binh");
+            an.client.updateProfile("An Nguyễn", null, "2004-05-17", "female", "Xin chào", null);
+            an.await(m -> "profile".equals(m.getType()) && "An Nguyễn".equals(m.getDisplayName()));
+            binh.client.requestProfile("an");
+            var info = binh.awaitType("profile_info");
+            assertEquals("an", info.getUsername());
+            assertEquals("An Nguyễn", info.getDisplayName());
+            assertEquals("friends", info.getRelation());
+            assertEquals("2004-05-17", info.getBirthDate());
+            assertEquals("female", info.getGender());
+            assertEquals("Xin chào", info.getBio());
+        }
+    }
+
+    @Test void albumPhotoUploadListAndDelete() throws Exception {
+        try (ChatPeers env = new ChatPeers(dir.resolve("data"))) {
+            var an = env.login("an");
+            Path photo = Files.write(dir.resolve("photo.png"), TestPng.bytes(4_000));
+            String fileId = an.client.uploadAlbumPhoto(photo, "Đà Lạt");
+            an.await(m -> "message".equals(m.getType()) && fileId.equals(m.getFileId()));
+            an.client.requestFileList("album:an");
+            var entry = an.awaitType("file_info");
+            assertEquals(fileId, entry.getFileId());
+            assertEquals("album:an", entry.getTo());
+            assertEquals("image", entry.getKind());
+            assertEquals("Đà Lạt", entry.getCaption());
+            an.awaitType("file_list_end");
+            an.client.deletePhoto(fileId);
+            assertEquals(fileId, an.awaitType("file_deleted").getFileId());
+        }
+    }
+
+    @Test void coverUploadAndProfileUpdate() throws Exception {
+        try (ChatPeers env = peersWithFriendPairs("an", "binh")) {
+            var an = env.login("an");
+            var binh = env.login("binh");
+            Path cover = Files.write(dir.resolve("cover.png"), TestPng.bytes(960, 320, 4_000));
+            String coverId = an.client.uploadCover(cover);
+            an.client.updateProfile(null, null, null, null, null, coverId);
+            var profile = binh.await(m -> "profile".equals(m.getType()) && "an".equals(m.getUsername())
+                    && coverId.equals(m.getCoverFileId()));
+            assertEquals(coverId, profile.getCoverFileId());
+        }
+    }
+
+    @Test void albumPhotoOverTenMegabytesRejectedLocally() throws Exception {
+        Path large = dir.resolve("large.jpg");
+        try (RandomAccessFile file = new RandomAccessFile(large.toFile(), "rw")) {
+            file.setLength(ChatClient.MAX_ALBUM_BYTES + 1L);
+        }
+        try (ChatPeers env = new ChatPeers(dir.resolve("data"))) {
+            var an = env.login("an");
+            var error = assertThrows(IllegalArgumentException.class, () -> an.client.uploadAlbumPhoto(large, null));
+            assertEquals("Ảnh vượt quá 10 MB", error.getMessage());
+            // A sent file_start would be answered with an error before this later line is echoed.
+            an.client.sendTo("lobby", "vẫn kết nối");
+            var next = an.await(m -> "error".equals(m.getType()) || "message".equals(m.getType()));
+            assertEquals("vẫn kết nối", next.getContent());
+        }
+    }
+
+    @Test void coverKindIsRejectedOutsideAnAvatarConversationAndWhenTooLarge() throws Exception {
+        Path small = Files.write(dir.resolve("c.png"), new byte[] {1, 2, 3});
+        Path large = Files.write(dir.resolve("big-cover.png"), new byte[512 * 1024 + 1]);
+        try (ChatPeers env = new ChatPeers(dir.resolve("data"))) {
+            var an = env.login("an");
+            assertThrows(IllegalArgumentException.class, () -> an.client.uploadFile("lobby", small, "cover"));
+            assertThrows(IllegalArgumentException.class, () -> an.client.uploadCover(large));
+            an.client.sendTo("lobby", "vẫn kết nối");
+            var next = an.await(m -> "error".equals(m.getType()) || "message".equals(m.getType()));
+            assertEquals("vẫn kết nối", next.getContent());
+        }
+    }
 }

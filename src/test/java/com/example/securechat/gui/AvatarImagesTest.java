@@ -69,4 +69,43 @@ class AvatarImagesTest {
         assertThrows(IOException.class, () -> AvatarImages.toAvatarPng("not an image".getBytes()));
         assertThrows(IOException.class, () -> AvatarImages.toAvatarPng(new byte[0]));
     }
+
+    @Test void coverIsThreeToOne() throws IOException {
+        BufferedImage wide = new BufferedImage(4000, 1000, BufferedImage.TYPE_INT_RGB);
+        Graphics2D g = wide.createGraphics();
+        // The centred 3000x1000 crop removes exactly the two red 500px bands.
+        g.setColor(Color.RED); g.fillRect(0, 0, 4000, 1000);
+        g.setColor(Color.GREEN); g.fillRect(500, 0, 3000, 1000);
+        g.dispose();
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        assertTrue(ImageIO.write(wide, "jpg", out));
+        byte[] png = AvatarImages.toCoverPng(out.toByteArray());
+        BufferedImage result = ImageIO.read(new ByteArrayInputStream(png));
+        assertEquals((byte) 0x89, png[0]);
+        assertEquals(960, result.getWidth());
+        assertEquals(320, result.getHeight());
+        assertGreen(result, 4, 160);
+        assertGreen(result, 955, 160);
+    }
+
+    @Test void coverStepsDownWhenTooLarge() throws IOException {
+        BufferedImage noise = new BufferedImage(3000, 1000, BufferedImage.TYPE_INT_RGB);
+        java.util.Random random = new java.util.Random(7);
+        for (int y = 0; y < 1000; y++) {
+            for (int x = 0; x < 3000; x++) noise.setRGB(x, y, random.nextInt(0x1000000));
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        assertTrue(ImageIO.write(noise, "png", out));
+        byte[] png = AvatarImages.toCoverPng(out.toByteArray());
+        BufferedImage result = ImageIO.read(new ByteArrayInputStream(png));
+        assertTrue(result.getWidth() < 960, "width " + result.getWidth());
+        assertEquals(result.getWidth(), 3 * result.getHeight());
+        assertTrue(png.length <= 512 * 1024, "bytes " + png.length);
+    }
+
+    @Test void coverRejectsNonImage() {
+        var error = assertThrows(IllegalArgumentException.class,
+                () -> AvatarImages.toCoverPng("not an image".getBytes()));
+        assertEquals("Không thể dùng ảnh này làm ảnh bìa", error.getMessage());
+    }
 }

@@ -447,8 +447,8 @@ class ChatStateTest {
         assertTrue(state.sharedFiles(id).isEmpty(), "published only at file_list_end");
         assertEquals(0, notified[0]);
         state.apply(ChatMessage.fileListEnd(id));
-        assertEquals(List.of(new ChatState.SharedFile("f2", "b.png", "image/png", 20, "image", "binh", 200),
-                new ChatState.SharedFile("f1", "a.pdf", "application/pdf", 10, "file", "an", 100)),
+        assertEquals(List.of(new ChatState.SharedFile("f2", "b.png", "image/png", 20, "image", "binh", 200, null),
+                new ChatState.SharedFile("f1", "a.pdf", "application/pdf", 10, "file", "an", 100, null)),
                 state.sharedFiles(id));
         assertEquals(1, notified[0]);
         // The next cycle replaces the previous list instead of appending to it.
@@ -462,5 +462,94 @@ class ChatStateTest {
         assertTrue(state.sharedFiles("dm:an:binh").isEmpty());
         state.apply(ChatMessage.fileListEnd("dm:an:binh"));
         assertEquals(List.of("d1"), state.sharedFiles("dm:an:binh").stream().map(ChatState.SharedFile::fileId).toList());
+    }
+    @Test void profileInfoStored() {
+        ChatState state = new ChatState("an");
+        assertTrue(state.profileInfo("binh").isEmpty());
+        int[] notified = {0};
+        state.addListener(() -> notified[0]++);
+        state.apply(ChatMessage.profileInfo("binh", "Bình", "av1", "cv1", "friends", "2004-05-17", "male", "Chào"));
+        assertEquals(Optional.of(new ChatState.ProfileInfo("binh", "Bình", "av1", "cv1", "friends",
+                "2004-05-17", "male", "Chào")), state.profileInfo("binh"));
+        assertEquals(1, notified[0]);
+        // A profile page lookup must not create a DM, a friend or a request.
+        assertTrue(state.conversations().isEmpty());
+        assertTrue(state.person("binh").isEmpty());
+    }
+    @Test void fileDeletedRemovesSharedFile() {
+        ChatState state = new ChatState("an");
+        state.apply(ChatMessage.fileInfo("album:an", "p1", "a.png", "image/png", 1, "image", "an", 2));
+        state.apply(ChatMessage.fileInfo("album:an", "p2", "b.png", "image/png", 1, "image", "an", 1));
+        state.apply(ChatMessage.fileListEnd("album:an"));
+        int[] notified = {0};
+        state.addListener(() -> notified[0]++);
+        state.apply(ChatMessage.fileDeleted("p1"));
+        assertEquals(List.of("p2"), state.sharedFiles("album:an").stream().map(ChatState.SharedFile::fileId).toList());
+        assertEquals(1, notified[0]);
+    }
+    @Test void fileDeletedDuringAListCycleDoesNotComeBack() {
+        ChatState state = new ChatState("an");
+        state.apply(ChatMessage.fileInfo("album:an", "p1", "a.png", "image/png", 1, "image", "an", 1));
+        state.apply(ChatMessage.fileDeleted("p1"));
+        state.apply(ChatMessage.fileListEnd("album:an"));
+        assertTrue(state.sharedFiles("album:an").isEmpty());
+    }
+    @Test void albumMessageIgnored() {
+        ChatState state = new ChatState("an");
+        int[] notified = {0};
+        state.addListener(() -> notified[0]++);
+        state.apply(ChatMessage.chatIn(ConversationIds.album("an"), 1, "an", "photo.png", 1));
+        assertTrue(state.conversations().isEmpty());
+        assertTrue(state.messages("album:an").isEmpty());
+        assertEquals(0, state.unread("album:an"));
+        assertEquals(0, notified[0]);
+    }
+    @Test void captionKeptInSharedFile() {
+        ChatState state = new ChatState("an");
+        state.apply(ChatMessage.fileInfo("album:binh", "p1", "a.png", "image/png", 1, "image", "binh", 1, "Biển"));
+        state.apply(ChatMessage.fileListEnd("album:binh"));
+        assertEquals("Biển", state.sharedFiles("album:binh").get(0).caption());
+    }
+    @Test void sharedGroupCountCountsMyGroupsWithThatMember() {
+        ChatState state = new ChatState("an");
+        state.apply(ChatMessage.friend("binh", "Bình", null, "friends"));
+        assertEquals(0, state.sharedGroupCount("binh"), "a DM is not a shared group");
+        state.apply(ChatMessage.groupInfo("group:00000000-0000-0000-0000-000000000001", "A", List.of("an", "binh"), "an"));
+        state.apply(ChatMessage.groupInfo("group:00000000-0000-0000-0000-000000000002", "B", List.of("an", "binh", "chi"), "an"));
+        state.apply(ChatMessage.groupInfo("group:00000000-0000-0000-0000-000000000003", "C", List.of("an", "chi"), "an"));
+        assertEquals(2, state.sharedGroupCount("binh"));
+        assertEquals(2, state.sharedGroupCount("chi"));
+        assertEquals(0, state.sharedGroupCount("dung"));
+    }
+    @Test void relationChangeMarksProfileStale() {
+        ChatState state = new ChatState("an");
+        assertFalse(state.profileStale("binh"));
+        state.apply(ChatMessage.friend("binh", "Bình", null, "friends"));
+        assertFalse(state.profileStale("binh"), "nothing cached yet");
+        state.apply(ChatMessage.profileInfo("binh", "Bình", null, null, "friends", null, null, null));
+        assertFalse(state.profileStale("binh"));
+        state.apply(ChatMessage.friend("binh", "Bình", null, "none"));
+        assertTrue(state.profileStale("binh"));
+        state.apply(ChatMessage.profileInfo("binh", "Bình", null, null, "none", null, null, null));
+        assertFalse(state.profileStale("binh"));
+    }
+    @Test void ownProfileInfoIsNeverStale() {
+        ChatState state = new ChatState("an");
+        // My own profile line puts me in the people list with relation none, while profile_info says self.
+        state.apply(ChatMessage.profile("an", "An", null));
+        state.apply(ChatMessage.profileInfo("an", "An", null, null, "self", null, null, null));
+        assertFalse(state.profileStale("an"));
+    }
+    @Test void removedListenerNotCalled() {
+        ChatState state = new ChatState("an");
+        int[] removed = {0};
+        int[] kept = {0};
+        Runnable first = () -> removed[0]++;
+        state.addListener(first);
+        state.addListener(() -> kept[0]++);
+        state.removeListener(first);
+        state.apply(ChatMessage.presence("binh", true));
+        assertEquals(0, removed[0]);
+        assertEquals(1, kept[0]);
     }
 }

@@ -20,11 +20,14 @@ import javafx.scene.layout.StackPane;
 import javax.imageio.ImageIO;
 
 /**
- * Avatar photos: crops/scales picked images to the 128x128 PNG that is uploaded, and loads other
- * users' avatars through {@link MediaCache}. Instances are used from the JavaFX thread only.
+ * Profile photos: crops/scales picked images to the PNGs that are uploaded (128x128 avatar, 3:1 cover),
+ * and loads other users' avatars through {@link MediaCache}. Instances are used from the JavaFX thread only.
  */
 public final class AvatarImages {
     static final int SIZE = 128;
+    /** Cover widths tried from the largest; the height is a third of the width. */
+    private static final int[] COVER_WIDTHS = {960, 840, 720, 600, 480};
+    private static final String COVER_ERROR = "Không thể dùng ảnh này làm ảnh bìa";
     private final ChatClient client;
     private final MediaCache cache;
     private final List<Runnable> loadListeners = new ArrayList<>();
@@ -44,22 +47,51 @@ public final class AvatarImages {
         BufferedImage square = source.getSubimage((source.getWidth() - side) / 2, (source.getHeight() - side) / 2, side, side);
         BufferedImage current = copy(square);
         // Halve repeatedly so a large photo is not aliased by a single big downscale.
-        while (current.getWidth() >= SIZE * 2) current = scale(current, current.getWidth() / 2);
-        current = scale(current, SIZE);
+        while (current.getWidth() >= SIZE * 2) current = scale(current, current.getWidth() / 2, current.getHeight() / 2);
+        return png(scale(current, SIZE, SIZE));
+    }
+
+    /**
+     * Centre-crops {@code data} to 3:1 and encodes it as the largest of the cover sizes whose PNG fits the
+     * upload limit. Throws {@link IllegalArgumentException} when the data cannot become a cover.
+     */
+    public static byte[] toCoverPng(byte[] data) {
+        try {
+            BufferedImage source = ImageIO.read(new ByteArrayInputStream(data));
+            if (source == null) throw new IllegalArgumentException(COVER_ERROR);
+            int height = Math.min(source.getHeight(), source.getWidth() / 3);
+            if (height == 0) throw new IllegalArgumentException(COVER_ERROR);
+            int width = height * 3;
+            BufferedImage current = copy(source.getSubimage(
+                    (source.getWidth() - width) / 2, (source.getHeight() - height) / 2, width, height));
+            while (current.getWidth() >= COVER_WIDTHS[0] * 2) {
+                current = scale(current, current.getWidth() / 2, current.getHeight() / 2);
+            }
+            for (int target : COVER_WIDTHS) {
+                byte[] png = png(scale(current, target, target / 3));
+                if (png.length <= ChatClient.MAX_COVER_BYTES) return png;
+            }
+            throw new IllegalArgumentException(COVER_ERROR);
+        } catch (IOException e) {
+            throw new IllegalArgumentException(COVER_ERROR, e);
+        }
+    }
+
+    private static byte[] png(BufferedImage image) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        if (!ImageIO.write(current, "png", out)) throw new IOException("Không thể mã hóa ảnh PNG");
+        if (!ImageIO.write(image, "png", out)) throw new IOException("Không thể mã hóa ảnh PNG");
         return out.toByteArray();
     }
 
-    private static BufferedImage copy(BufferedImage image) { return scale(image, image.getWidth()); }
+    private static BufferedImage copy(BufferedImage image) { return scale(image, image.getWidth(), image.getHeight()); }
 
-    private static BufferedImage scale(BufferedImage image, int size) {
-        BufferedImage result = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
+    private static BufferedImage scale(BufferedImage image, int width, int height) {
+        BufferedImage result = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g = result.createGraphics();
         try {
             g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
             g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
-            g.drawImage(image, 0, 0, size, size, null);
+            g.drawImage(image, 0, 0, width, height, null);
         } finally { g.dispose(); }
         return result;
     }

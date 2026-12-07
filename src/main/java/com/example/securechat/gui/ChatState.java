@@ -15,7 +15,10 @@ public final class ChatState {
     public record Entry(ChatMessage message, boolean mine) {}
     /** One completed upload listed by the server for a conversation; {@code uploader} is a username. */
     public record SharedFile(String fileId, String fileName, String mime, long size, String kind,
-                             String uploader, long timestamp) {}
+                             String uploader, long timestamp, String caption) {}
+    /** One profile page as last answered by the server; details are null when I may not see them. */
+    public record ProfileInfo(String username, String displayName, String avatarFileId, String coverFileId,
+                              String relation, String birthDate, String gender, String bio) {}
     private record MessageKey(Long timestamp, String from, String content, String fileId) {}
     private final String me;
     private final Map<String, Conversation> conversations = new LinkedHashMap<>();
@@ -29,6 +32,7 @@ public final class ChatState {
     private final Map<String, List<SharedFile>> pendingFiles = new HashMap<>();
     private final List<Runnable> listeners = new ArrayList<>();
     private final Map<String, Person> people = new LinkedHashMap<>();
+    private final Map<String, ProfileInfo> profiles = new HashMap<>();
     /** Users whose DM was removed by an unfriend in this session, until they are friends again. */
     private final Set<String> exFriends = new HashSet<>();
     private final List<Person> pendingSearch = new ArrayList<>();
@@ -77,13 +81,28 @@ public final class ChatState {
                 pendingFiles.computeIfAbsent(message.getTo(), unused -> new ArrayList<>()).add(new SharedFile(
                         message.getFileId(), message.getFileName(), message.getMime(),
                         message.getSize() == null ? 0L : message.getSize(), message.getKind(),
-                        message.getFrom(), timestamp(message)));
+                        message.getFrom(), timestamp(message), message.getCaption()));
                 return; // Published at file_list_end; nothing to redraw yet.
             }
             case FILE_LIST_END -> {
                 if (message.getTo() == null) return;
                 List<SharedFile> collected = pendingFiles.remove(message.getTo());
                 sharedFiles.put(message.getTo(), collected == null ? List.of() : List.copyOf(collected));
+            }
+            case FILE_DELETED -> {
+                String fileId = message.getFileId();
+                if (fileId == null) return;
+                // A list still being received may hold the photo too.
+                pendingFiles.values().forEach(files -> files.removeIf(f -> fileId.equals(f.fileId())));
+                sharedFiles.replaceAll((id, files) ->
+                        files.stream().filter(f -> !fileId.equals(f.fileId())).toList());
+            }
+            case PROFILE_INFO -> {
+                String user = personName(message);
+                if (user == null) return;
+                profiles.put(user, new ProfileInfo(user, message.getDisplayName(), message.getAvatarFileId(),
+                        message.getCoverFileId(), message.getRelation() == null ? "none" : message.getRelation(),
+                        message.getBirthDate(), message.getGender(), message.getBio()));
             }
             case FRIEND -> {
                 String user = personName(message);
@@ -126,7 +145,8 @@ public final class ChatState {
                 String id = message.getTo();
                 // The GUI has no lobby: broadcast lines and lobby traffic are not shown.
                 if (id == null || ConversationIds.LOBBY.equals(id)) return;
-                if (ConversationIds.isAvatar(id)) return; // Avatar uploads are not chat content.
+                // Avatar, cover and album uploads are not chat content.
+                if (ConversationIds.isAvatar(id) || ConversationIds.isAlbum(id)) return;
                 if (!conversations.containsKey(id) && ConversationIds.isDm(id)) {
                     // A late line from an ex-friend must not bring the DM back. Any other peer is let
                     // through: at login a line (and a profile) may arrive before the friend list.
@@ -230,6 +250,20 @@ public final class ChatState {
     public Optional<Person> person(String username) {
         return username == null ? Optional.empty() : Optional.ofNullable(people.get(username.trim().toLowerCase(Locale.ROOT)));
     }
+    public Optional<ProfileInfo> profileInfo(String username) {
+        return username == null ? Optional.empty() : Optional.ofNullable(profiles.get(username.trim().toLowerCase(Locale.ROOT)));
+    }
+    /** True when the relation changed since the cached profile was answered, so it should be requested again. */
+    public boolean profileStale(String username) {
+        ProfileInfo cached = profileInfo(username).orElse(null);
+        // My own entry in the people list never carries "self", and my relation to myself cannot change.
+        if (cached == null || "self".equals(cached.relation())) return false;
+        return person(username).map(p -> !p.relation().equals(cached.relation())).orElse(false);
+    }
+    /** Number of my groups that also contain {@code username}. */
+    public int sharedGroupCount(String username) {
+        return (int) conversations.values().stream().filter(c -> c.group() && c.members().contains(username)).count();
+    }
     public String displayName(String username) {
         return person(username).map(Person::displayName).filter(n -> n != null && !n.isBlank()).orElse(username);
     }
@@ -262,6 +296,7 @@ public final class ChatState {
         return entries == null || entries.isEmpty() ? Optional.empty() : Optional.of(entries.get(entries.size() - 1));
     }
     public void addListener(Runnable listener) { listeners.add(Objects.requireNonNull(listener)); }
+    public void removeListener(Runnable listener) { listeners.remove(listener); }
     private void notifyListeners() { List.copyOf(listeners).forEach(Runnable::run); }
     private static long timestamp(ChatMessage message) { return message.getTimestamp() == null ? 0L : message.getTimestamp(); }
 }

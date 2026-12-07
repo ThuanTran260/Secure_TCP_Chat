@@ -6,7 +6,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class GroupInfoDialogTest {
     private static ChatState.SharedFile file(String id, String kind) {
-        return new ChatState.SharedFile(id, id + ".bin", "application/octet-stream", 1, kind, "an", 1L);
+        return new ChatState.SharedFile(id, id + ".bin", "application/octet-stream", 1, kind, "an", 1L, null);
     }
 
     @Test void mediaKeepsImagesAndVideosInOrder() {

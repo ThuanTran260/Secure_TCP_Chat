@@ -43,6 +43,10 @@ public final class ChatClient implements AutoCloseable {
     /** Mirrors the server's avatar limit so an oversized image is rejected before any bytes are sent. */
     static final long MAX_AVATAR_BYTES = 256 * 1024;
     private static final String AVATAR_KIND = "avatar";
+    public static final String COVER_KIND = "cover";
+    /** Mirror the server's cover and album photo limits. */
+    public static final long MAX_COVER_BYTES = 512 * 1024;
+    public static final long MAX_ALBUM_BYTES = 10 * 1024 * 1024;
 
     private final SSLContext ctx;
     private final ReentrantLock writeLock = new ReentrantLock();
@@ -293,23 +297,67 @@ public final class ChatClient implements AutoCloseable {
      * profile update sent next is processed after the upload completes.
      */
     public String uploadAvatar(Path png) throws IOException {
-        String me = username;
-        if (me == null) {
-            throw new IllegalStateException("Not logged in");
-        }
+        String me = requireUser();
         if (Files.size(png) > MAX_AVATAR_BYTES) {
             throw new IllegalArgumentException("Ảnh đại diện vượt quá 256 KB");
         }
         return uploadFile(ConversationIds.avatar(me), png, AVATAR_KIND);
     }
 
+    /** Like {@link #uploadAvatar} for a profile cover: a PNG of at most 512 KB, published with {@link #updateProfile}. */
+    public String uploadCover(Path png) throws IOException {
+        String me = requireUser();
+        if (Files.size(png) > MAX_COVER_BYTES) {
+            throw new IllegalArgumentException("Không thể dùng ảnh này làm ảnh bìa");
+        }
+        return uploadFile(ConversationIds.avatar(me), png, COVER_KIND);
+    }
+
+    /** Posts a photo of at most 10 MB into the logged-in user's album; {@code caption} may be null. */
+    public String uploadAlbumPhoto(Path image, String caption) throws IOException {
+        String me = requireUser();
+        if (Files.size(image) > MAX_ALBUM_BYTES) {
+            throw new IllegalArgumentException("Ảnh vượt quá 10 MB");
+        }
+        return upload(ConversationIds.album(me), image, "image", caption);
+    }
+
+    /** Deletes one photo of the logged-in user's album; the server answers {@code file_deleted}. */
+    public void deletePhoto(String fileId) throws IOException {
+        writeLine(JsonCodec.encode(ChatMessage.fileDelete(fileId)));
+    }
+
+    /** Asks for one user's profile page; it arrives as a {@code profile_info} line. */
+    public void requestProfile(String username) throws IOException {
+        writeLine(JsonCodec.encode(ChatMessage.profileRequest(username)));
+    }
+
     /** Changes the display name and/or avatar; a null argument keeps the current value. */
     public void updateProfile(String displayName, String avatarFileId) throws IOException {
-        writeLine(JsonCodec.encode(ChatMessage.profileUpdate(displayName, avatarFileId)));
+        updateProfile(displayName, avatarFileId, null, null, null, null);
+    }
+
+    /** Changes any part of the profile; a null argument keeps the current value, "" clears a detail. */
+    public void updateProfile(String displayName, String avatarFileId, String birthDate, String gender,
+                              String bio, String coverFileId) throws IOException {
+        writeLine(JsonCodec.encode(
+                ChatMessage.profileUpdate(displayName, avatarFileId, birthDate, gender, bio, coverFileId)));
+    }
+
+    private String requireUser() {
+        String me = username;
+        if (me == null) {
+            throw new IllegalStateException("Not logged in");
+        }
+        return me;
     }
 
     /** Sends chunks on the caller's thread; text sends may continue between chunks. */
     public String uploadFile(String conversationId, Path file, String kind) throws IOException {
+        return upload(conversationId, file, kind, null);
+    }
+
+    private String upload(String conversationId, Path file, String kind, String caption) throws IOException {
         // The server reads a missing conversation as the lobby, which would publish the file to everyone.
         Objects.requireNonNull(conversationId, "conversationId is required; pass \"lobby\" to upload there");
         long size = Files.size(file);
@@ -319,8 +367,8 @@ public final class ChatClient implements AutoCloseable {
         if (size <= 0) {
             throw new IllegalArgumentException("File rỗng");
         }
-        // The avatar kind is only valid for an avatar conversation; every other kind keeps its old rule.
-        boolean validKind = AVATAR_KIND.equals(kind)
+        // Avatar and cover kinds are only valid for an avatar conversation; every other kind keeps its old rule.
+        boolean validKind = AVATAR_KIND.equals(kind) || COVER_KIND.equals(kind)
                 ? ConversationIds.isAvatar(conversationId)
                 : List.of("image", "video", "audio", "file").contains(kind);
         if (!validKind) {
@@ -335,7 +383,7 @@ public final class ChatClient implements AutoCloseable {
         boolean started = false;
         boolean ended = false;
         try (InputStream input = Files.newInputStream(file)) {
-            writeLine(JsonCodec.encode(ChatMessage.fileStart(fileId, conversationId, name, mime, size, kind)));
+            writeLine(JsonCodec.encode(ChatMessage.fileStart(fileId, conversationId, name, mime, size, kind, caption)));
             started = true;
             byte[] buffer = new byte[Protocol.FILE_CHUNK_BYTES];
             long total = 0;
