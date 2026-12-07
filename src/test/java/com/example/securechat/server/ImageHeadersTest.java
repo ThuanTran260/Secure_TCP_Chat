@@ -1,0 +1,89 @@
+package com.example.securechat.server;
+
+import com.example.securechat.testsupport.TestImages;
+import com.example.securechat.testsupport.TestPng;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.Optional;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class ImageHeadersTest {
+    @TempDir Path dir;
+
+    private Optional<ImageHeaders.Size> read(byte[] data) throws IOException {
+        return ImageHeaders.read(Files.write(dir.resolve("image"), data));
+    }
+
+    private static Optional<ImageHeaders.Size> size(int width, int height) {
+        return Optional.of(new ImageHeaders.Size(width, height));
+    }
+
+    @Test void readsPng() throws Exception {
+        assertEquals(size(16000, 12000), read(TestPng.bytes(16000, 12000, 33)));
+        assertEquals(size(7, 5), read(TestImages.real("png", 7, 5)));
+    }
+
+    @Test void readsJpegFrameHeaderAfterOtherSegments() throws Exception {
+        assertEquals(size(9000, 8000), read(TestImages.jpeg(0xC0, 9000, 8000)));
+        assertEquals(size(65535, 40000), read(TestImages.jpeg(0xC2, 65535, 40000)));
+        assertEquals(size(31, 17), read(TestImages.jpeg(0xCF, 31, 17)));
+        assertEquals(size(7, 5), read(TestImages.real("jpg", 7, 5)));
+    }
+
+    @Test void jpegTableMarkersAreNotFrameHeaders() throws Exception {
+        // DHT, JPG and DAC share the SOF number range; none of them declares a size.
+        for (int marker : new int[] {0xC4, 0xC8, 0xCC}) {
+            byte[] data = TestImages.jpeg(marker, 20, 10);
+            assertThrows(IllegalStateException.class, () -> read(data), "marker " + marker);
+        }
+    }
+
+    @Test void jpegFillBytesAreSkippedAndStrayBytesRefused() throws Exception {
+        // 0xFF fill bytes may precede any marker.
+        assertEquals(size(4, 3), read(new byte[] {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF,
+                (byte) 0xC0, 0, 7, 8, 0, 3, 0, 4}));
+        // Decoders resynchronise over these, so the frame they use might not be the one read here.
+        for (byte[] data : new byte[][] {
+                {(byte) 0xFF, (byte) 0xD8, 0x12, (byte) 0xFF, (byte) 0xC0, 0, 7, 8, 0, 3, 0, 4},
+                {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, 0, 0, 2, (byte) 0xFF, (byte) 0xC0, 0, 7, 8, 0, 3, 0, 4}}) {
+            assertThrows(IllegalStateException.class, () -> read(data));
+        }
+    }
+
+    @Test void readsGifAndBmp() throws Exception {
+        assertEquals(size(65535, 300), read(TestImages.gif(65535, 300)));
+        assertEquals(size(100000, 90000), read(TestImages.bmp(100000, 90000)));
+        assertEquals(size(10, -10), read(TestImages.bmp(10, -10)));
+        assertEquals(size(40000, 30), read(TestImages.coreBmp(40000, 30)));
+        assertEquals(size(7, 5), read(TestImages.real("gif", 7, 5)));
+        assertEquals(size(7, 5), read(TestImages.real("bmp", 7, 5)));
+    }
+
+    @Test void unknownContentHasNoSize() throws Exception {
+        assertEquals(Optional.empty(), read("hello, not a picture".getBytes(StandardCharsets.UTF_8)));
+        assertEquals(Optional.empty(), read(new byte[] {1}));
+        assertEquals(Optional.empty(), read(new byte[] {(byte) 0x89, 'P', 'N', 'G'}));
+    }
+
+    @Test void knownSignatureWithUnreadableHeaderIsRefused() throws Exception {
+        byte[] notIhdr = TestPng.bytes(10, 10, 33);
+        notIhdr[12] = 'X';
+        for (byte[] data : new byte[][] {
+                Arrays.copyOf(TestPng.bytes(10, 10, 33), 20),
+                notIhdr,
+                {(byte) 0xFF, (byte) 0xD8},
+                {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xE0, 0x10, 0},
+                {(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, (byte) 0xD9},
+                Arrays.copyOf(TestImages.gif(10, 10), 8),
+                Arrays.copyOf(TestImages.bmp(10, 10), 20),
+                "BM is only text".getBytes(StandardCharsets.US_ASCII)}) {
+            assertThrows(IllegalStateException.class, () -> read(data), Arrays.toString(data));
+        }
+    }
+}
