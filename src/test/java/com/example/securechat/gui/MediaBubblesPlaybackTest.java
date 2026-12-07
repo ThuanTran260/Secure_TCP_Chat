@@ -418,7 +418,7 @@ class MediaBubblesPlaybackTest {
     private static List<String> buttonTexts(Node bubble) { return fx(() -> find(bubble, Button.class).stream().map(Button::getText).toList()); }
     private static long saveButtonCount(Node bubble) { return buttonTexts(bubble).stream().filter("Lưu về máy"::equals).count(); }
     private static List<String> texts(Node bubble) { return fx(() -> find(bubble, Label.class).stream().map(Label::getText).toList()); }
-    private static <T> List<T> find(Node root, Class<T> type) {
+    static <T> List<T> find(Node root, Class<T> type) {
         List<T> found = new ArrayList<>();
         if (type.isInstance(root)) found.add(type.cast(root));
         if (root instanceof Parent parent && !(root instanceof javafx.scene.control.Control)) parent.getChildrenUnmodifiable().forEach(child -> found.addAll(find(child, type)));

@@ -2,19 +2,28 @@ package com.example.securechat.gui;
 
 import com.example.securechat.model.ChatMessage;
 import com.example.securechat.testsupport.ChatPeers;
+import java.awt.image.BufferedImage;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import javafx.application.Platform;
 import javafx.scene.Scene;
 import javafx.scene.control.ListView;
+import javafx.scene.control.ScrollPane;
+import javafx.scene.image.ImageView;
+import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.Pane;
+import javafx.stage.Stage;
+import javafx.stage.Window;
+import javax.imageio.ImageIO;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
+import static com.example.securechat.gui.MediaBubblesPlaybackTest.find;
 import static com.example.securechat.gui.VideoPlayerTest.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -56,6 +65,38 @@ class MainViewTest {
                 chi.assertNoMessage(m -> "message".equals(m.getType()));
             } finally { runFx(view::dispose); }
         }
+    }
+
+    @Test void mediaWindowsCloseWhenTheOpenDmDisappears() throws Exception {
+        try (ChatPeers env = ChatPeers.withFriends(dir.resolve("data"), "an", "binh")) {
+            var an = env.login("an");
+            var binh = env.login("binh");
+            Path picture = dir.resolve("picture.png");
+            ImageIO.write(new BufferedImage(8, 8, BufferedImage.TYPE_INT_RGB), "png", picture.toFile());
+            MainView view = openDm(an);
+            try {
+                binh.client.uploadFile("dm:an:binh", picture, "image");
+                ChatMessage line = an.awaitType("message");
+                runFx(() -> view.onMessage(line));
+                waitFor(() -> fx(() -> thumbnail(view).isPresent()), 8_000);
+                runFx(() -> thumbnail(view).orElseThrow().getOnMouseClicked().handle(null));
+                assertTrue(fx(() -> showing("picture.png")), "The large image window should be open");
+
+                runFx(() -> view.onMessage(ChatMessage.friend("binh", "Bình", null, "none")));
+
+                assertFalse(fx(() -> showing("picture.png")), "Media of a removed DM must be released");
+            } finally { runFx(view::dispose); }
+        }
+    }
+
+    private static boolean showing(String title) {
+        return Window.getWindows().stream().anyMatch(window -> window instanceof Stage stage && title.equals(stage.getTitle()));
+    }
+
+    /** The clickable picture of an image bubble in the timeline. */
+    private static Optional<ImageView> thumbnail(MainView view) {
+        ScrollPane scroll = (ScrollPane) ((BorderPane) view.getCenter()).getCenter();
+        return find(scroll.getContent(), ImageView.class).stream().filter(image -> image.getOnMouseClicked() != null).findFirst();
     }
 
     /** A view for {@code an} with the friend {@code binh}'s DM opened through the sidebar. */

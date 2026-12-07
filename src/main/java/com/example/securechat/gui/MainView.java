@@ -225,6 +225,8 @@ public final class MainView extends BorderPane {
 
     /** Empty state: no conversation is selected, so nothing can be sent anywhere. */
     private void showNothingOpen() {
+        // The bubbles are about to be replaced, so their players and preview windows would be unreachable.
+        if (opened != null && media != null) { media.dispose(); bubbles.clear(); createMedia(); }
         opened = null; strangerDm = false;
         conversations.getSelectionModel().clearSelection();
         title.setText(""); subtitle.setText(""); headerAvatar.getChildren().clear(); info.setManaged(false); info.setVisible(false);
