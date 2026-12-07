@@ -124,7 +124,7 @@ Trên màn hình đăng nhập của giao diện, chọn **Chưa có tài khoả
 
 ## 9. Kiểm thử
 
-Chạy toàn bộ **535 test** tự động (đếm từ `target/surefire-reports` sau `mvn -q test` trên nhánh `feat/zalo-social`; dùng `mvn -q clean test` để xóa báo cáo cũ trước khi đếm), gồm test hội thoại, media, client, 11 tiêu chí đầu-cuối, tính năng bạn bè/hồ sơ và nhóm:
+Chạy toàn bộ **541 test** tự động (đếm từ `target/surefire-reports` sau `mvn -q test` trên nhánh `feat/zalo-social`; dùng `mvn -q clean test` để xóa báo cáo cũ trước khi đếm), gồm test hội thoại, media, client, 11 tiêu chí đầu-cuối, tính năng bạn bè/hồ sơ và nhóm:
 
 ```powershell
 mvn -q test
@@ -243,7 +243,7 @@ Phân công agent và các quyết định tích hợp nằm tại [`docs/agent-
 - Hồ sơ của mình có **Chỉnh sửa** và **Đăng ảnh**. **Chỉnh sửa** mở hộp thoại gồm tên hiển thị, **Ngày sinh** (từ 01/01/1900 đến hôm nay; nút **✕** để xóa), **Giới tính** (Nam, Nữ, Khác; để trống để xóa), **Giới thiệu** (tối đa 100 ký tự), **Đổi ảnh đại diện** và **Đổi ảnh bìa**. Trường không sửa giữ nguyên; trường bị xóa được gửi rỗng.
 - **Đổi ảnh bìa**: ảnh được cắt tỷ lệ 3:1 và thu về PNG rộng tối đa 960 px, không quá 512 KB. Ảnh không đọc được hoặc không đạt giới hạn báo `Không thể dùng ảnh này làm ảnh bìa`.
 - **Đăng ảnh** (chỉ hồ sơ của mình): chọn ảnh (png, jpg, jpeg, gif), nhập **Chú thích** (tối đa 200 ký tự, có thể để trống), rồi bấm **Đăng ảnh**. Ảnh tối đa 10 MB, quá thì báo `Ảnh vượt quá 10 MB`. Upload chạy ngoài luồng lệnh chung nên không chặn các lệnh thường khác.
-- **Hình ảnh**: ảnh được gộp theo ngày đăng (`Hôm nay`, `Hôm qua`, rồi `dd/MM/yyyy`), mới nhất trước, tối đa 200 ảnh. Bấm ảnh để xem lớn; chú thích hiện dưới ảnh. Chủ album bấm **Xóa ảnh** (hỏi `Bạn có chắc muốn xóa ảnh này?`) thì ảnh biến khỏi album, người khác tải lại danh sách sẽ không còn thấy ảnh đó.
+- **Hình ảnh**: ảnh được gộp theo ngày đăng (`Hôm nay`, `Hôm qua`, rồi `dd/MM/yyyy`), mới nhất trước, tối đa 200 ảnh. Bấm ảnh để xem lớn; chú thích hiện dưới ảnh. Chủ album bấm **Xóa ảnh** (hỏi `Bạn có chắc muốn xóa ảnh này?`) thì ảnh biến khỏi album, người khác tải lại danh sách sẽ không còn thấy ảnh đó. Lúc đầu chỉ hiện (và tải) 24 ảnh mới nhất, mỗi lần bấm **Xem thêm** hiện thêm 24 ảnh.
 - Album chỉ chủ album đăng hoặc xóa được. Chủ album và bạn bè xem được; người lạ không lấy được danh sách hay file, kể cả khi biết `fileId`.
 
 **Giao thức**
@@ -262,7 +262,7 @@ Phân công agent và các quyết định tích hợp nằm tại [`docs/agent-
 
 **Kiểm thử**
 
-- `mvn -q test` trên nhánh này: **535 test, 0 failure** (đếm từ `target/surefire-reports`), khớp với con số ở mục 9.
+- `mvn -q test` trên nhánh này: **541 test, 0 failure** (đếm từ `target/surefire-reports`), khớp với con số ở mục 9.
 - Test mới cho tính năng này: `ChatServerFriendTest`, `ChatServerProfileTest`, `ChatClientExtTest`, `ChatStateTest`, `AvatarImagesTest`.
 - Chưa kiểm tra bằng tay: các thao tác GUI của kết bạn, hủy kết bạn, đăng xuất, tìm kiếm và hồ sơ. Trạng thái nằm tại [`docs/acceptance-zalo.md`](docs/acceptance-zalo.md) (**Chờ kiểm tra thủ công**).
 
@@ -289,7 +289,7 @@ Phân công agent và các quyết định tích hợp nằm tại [`docs/agent-
 **Cửa sổ thông tin nhóm** (nút **ⓘ** ở đầu khung chat nhóm, không có cho chat riêng)
 
 - Tab **Thành viên**: danh sách thành viên, huy hiệu **Trưởng nhóm** và các nút theo quyền nêu trên.
-- Tab **Ảnh/Video** (ảnh và video) và **File** (file và âm thanh): tối đa 200 file hoàn tất gần nhất của nhóm, mới nhất trước, rồi chia vào hai tab (giới hạn 200 là tổng cho cả nhóm, không phải cho mỗi tab); mỗi file có nút **Lưu về máy**. Tab trống hiện `Chưa có ảnh hoặc video` hoặc `Chưa có file`.
+- Tab **Ảnh/Video** (ảnh và video) và **File** (file và âm thanh): tối đa 200 file hoàn tất gần nhất của nhóm, mới nhất trước, rồi chia vào hai tab (giới hạn 200 là tổng cho cả nhóm, không phải cho mỗi tab); mỗi file có nút **Lưu về máy**. Tab trống hiện `Chưa có ảnh hoặc video` hoặc `Chưa có file`. Ảnh chỉ được tải khi mở tab **Ảnh/Video**: lúc đầu 24 ô, mỗi lần bấm **Xem thêm** hiện thêm 24 ô.
 
 **Giao thức** (mỗi dòng một JSON, tối đa 4096 byte)
 
