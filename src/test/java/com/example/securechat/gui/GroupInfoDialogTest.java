@@ -1,5 +1,6 @@
 package com.example.securechat.gui;
 
+import com.example.securechat.client.ChatClient;
 import com.example.securechat.model.ChatMessage;
 import com.example.securechat.testsupport.ChatPeers;
 import com.example.securechat.testsupport.TestFiles;
@@ -24,6 +25,7 @@ import javafx.scene.control.Labeled;
 import javafx.scene.control.TabPane;
 import javafx.scene.image.ImageView;
 import javax.imageio.ImageIO;
+import javax.net.ssl.SSLContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -168,12 +170,73 @@ class GroupInfoDialogTest {
         return lines;
     }
 
+    @Test @Timeout(45) void failedTilesAreRequestedAgain(@TempDir Path dir) throws Exception {
+        try { Platform.startup(() -> {}); } catch (IllegalStateException alreadyStarted) { }
+        MediaCache cache = new MediaCache(dir.resolve("cache"));
+        List<ChatMessage> listed = cachedPhotos(cache, GROUP, 30);
+        Path missing = cache.pathFor(listed.get(12).getFileId(), "dalat.png");
+        Path corrupt = cache.pathFor(listed.get(13).getFileId(), "dalat.png");
+        byte[] picture = Files.readAllBytes(missing);
+        Files.delete(missing);
+        Files.writeString(corrupt, "not an image");
+        List<String> requested = new ArrayList<>();
+        cache.onRequest = requested::add;
+        ChatClient offline = new ChatClient(SSLContext.getDefault()); // never connected, so a download fails at once
+        ChatState state = new ChatState("an");
+        GroupInfoDialog dialog = fx(() -> {
+            Platform.setImplicitExit(false);
+            state.apply(ChatMessage.groupInfo(GROUP, "Nhóm", List.of("an", "binh"), "an"));
+            GroupInfoDialog created = new GroupInfoDialog(null, offline, state, new AvatarImages(offline, cache, () -> { }),
+                    cache, GROUP, action -> { }, Runnable::run, failure -> { }, user -> { });
+            created.show();
+            listed.forEach(state::apply);
+            TabPane tabs = nodes(created).stream().filter(TabPane.class::isInstance).map(TabPane.class::cast)
+                    .findFirst().orElseThrow();
+            tabs.getSelectionModel().select(1);
+            return created;
+        });
+        try {
+            waitFor(() -> fx(() -> settled(tiles(dialog), 22, 2)), 8_000);
+            List<Node> loaded = fx(() -> tiles(dialog).stream().filter(GroupInfoDialogTest::decoded).toList());
+
+            Files.write(missing, picture);
+            runFx(() -> more(dialog).orElseThrow().fire());
+            waitFor(() -> fx(() -> settled(tiles(dialog), 29, 1)), 8_000); // the corrupt one fails once more
+
+            Files.write(corrupt, picture);
+            runFx(() -> state.apply(ChatMessage.groupInfo(GROUP, "Đổi tên", List.of("an", "binh"), "an")));
+            waitFor(() -> fx(() -> settled(tiles(dialog), 30, 0)), 8_000);
+
+            assertTrue(fx(() -> tiles(dialog)).containsAll(loaded), "Loaded tiles are kept");
+            runFx(() -> assertRequests(listed, requested));
+        } finally { runFx(dialog::close); }
+        TestFiles.deleteWhenReleased(dir.resolve("cache")); // the tiles may still be decoding
+    }
+
+    /** Photo 12 was asked for twice, photo 13 three times and every other one once. */
+    static void assertRequests(List<ChatMessage> listed, List<String> requested) {
+        for (int i = 0; i < 30; i++) {
+            int expected = i == 12 ? 2 : i == 13 ? 3 : 1;
+            assertEquals(expected, Collections.frequency(requested, listed.get(i).getFileId()), "requests for photo " + i);
+        }
+    }
+
+    static boolean settled(List<Node> tiles, int decoded, int failed) {
+        return tiles.stream().filter(GroupInfoDialogTest::decoded).count() == decoded
+                && tiles.stream().filter(GroupInfoDialogTest::failed).count() == failed;
+    }
+
+    private static boolean failed(Node tile) {
+        return nodes(tile).stream().anyMatch(node -> node instanceof Labeled labeled && "⚠".equals(labeled.getText()));
+    }
+
     private static List<Node> tiles(GroupInfoDialog dialog) {
         return nodes(dialog).stream().filter(node -> node.getStyleClass().contains("media-tile")).toList();
     }
 
     private static boolean decoded(Node tile) {
-        return nodes(tile).stream().anyMatch(ImageView.class::isInstance);
+        return nodes(tile).stream().anyMatch(node -> node instanceof ImageView view
+                && view.getImage().getProgress() == 1 && !view.getImage().isError());
     }
 
     @Test @Timeout(45) void groupPhotosDownloadOnlyFromTheMediaTabOnePageAtATime(@TempDir Path dir) throws Exception {

@@ -49,6 +49,8 @@ public final class GroupInfoDialog extends Dialog<Void> {
     private final TilePages mediaPages = new TilePages();
     /** The tiles of {@code shownFiles} by file id, so "Xem thêm" does not decode the shown photos again. */
     private final Map<String, Node> mediaTiles = new HashMap<>();
+    /** A failed tile has left {@code mediaTiles}, so the next refresh builds it again. */
+    private boolean retryTiles;
     /** Tiles download as they are built, so none is built before the media tab has been selected. */
     private boolean mediaOpened;
     private final VBox fileRows = new VBox(10);
@@ -155,6 +157,7 @@ public final class GroupInfoDialog extends Dialog<Void> {
         memberRows.getChildren().setAll(rows);
         List<ChatState.SharedFile> files = state.sharedFiles(groupId);
         if (files != shownFiles && media != null) { shownFiles = files; renderFiles(files); }
+        else if (retryTiles) renderMedia();
     }
 
     private Node memberRow(String member, boolean owner, boolean iOwn) {
@@ -231,6 +234,7 @@ public final class GroupInfoDialog extends Dialog<Void> {
     }
 
     private void renderMedia() {
+        retryTiles = false;
         mediaGrid.getChildren().clear();
         mediaBox.getChildren().setAll(mediaGrid);
         if (!mediaOpened) return;
@@ -267,13 +271,19 @@ public final class GroupInfoDialog extends Dialog<Void> {
             tile.setCursor(Cursor.HAND); tile.setOnMouseClicked(event -> owner.preview(message));
             return tile;
         }
+        Runnable failed = () -> {
+            label.setText("⚠"); tile.getChildren().setAll(label); tile.setCursor(Cursor.DEFAULT); tile.setOnMouseClicked(null);
+            if (mediaTiles.remove(file.fileId(), tile)) retryTiles = true;
+        };
         try {
             // Off the FX thread: the cache downloads on its own pool and answers when the file is complete.
             cache.get(client, file.fileId(), file.fileName()).whenComplete((path, failure) -> Platform.runLater(() -> {
                 if (source != shownFiles || media != owner) return; // The list was rebuilt or the panel closed meanwhile.
-                if (failure != null || path == null) { label.setText("⚠"); return; }
+                if (failure != null || path == null) { failed.run(); return; }
                 String uri = path.toUri().toString();
-                ImageView view = new ImageView(new Image(uri, TILE, TILE, true, true, true));
+                Image image = new Image(uri, TILE, TILE, true, true, true);
+                image.errorProperty().addListener((observable, previous, error) -> failed.run()); // decoding is in the background
+                ImageView view = new ImageView(image);
                 view.setFitWidth(TILE); view.setFitHeight(TILE); view.setPreserveRatio(true);
                 tile.getChildren().setAll(view); tile.setCursor(Cursor.HAND);
                 tile.setOnMouseClicked(event -> owner.preview(new Image(uri, 0, 0, true, true, true), file.fileName()));

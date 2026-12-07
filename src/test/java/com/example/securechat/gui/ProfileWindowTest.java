@@ -1,5 +1,6 @@
 package com.example.securechat.gui;
 
+import com.example.securechat.client.ChatClient;
 import com.example.securechat.model.ChatMessage;
 import com.example.securechat.model.ConversationIds;
 import com.example.securechat.testsupport.ChatPeers;
@@ -31,6 +32,7 @@ import javafx.scene.input.KeyEvent;
 import javafx.stage.Stage;
 import javafx.stage.Window;
 import javax.imageio.ImageIO;
+import javax.net.ssl.SSLContext;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -438,6 +440,39 @@ class ProfileWindowTest {
         List<Node> rebuilt = fx(this::tiles);
         assertEquals(29, rebuilt.size());
         assertTrue(Collections.disjoint(all, rebuilt), "A new file list is built anew");
+    }
+
+    @Test void failedTilesAreRequestedAgain() throws Exception {
+        MediaCache cache = new MediaCache(dir.resolve("securechat-cache").resolve("tiles"));
+        List<ChatMessage> listed = GroupInfoDialogTest.cachedPhotos(cache, ConversationIds.album("an"), 30);
+        Path missing = cache.pathFor(listed.get(12).getFileId(), "dalat.png");
+        Path corrupt = cache.pathFor(listed.get(13).getFileId(), "dalat.png");
+        byte[] picture = Files.readAllBytes(missing);
+        Files.delete(missing);
+        Files.writeString(corrupt, "not an image");
+        List<String> requested = new ArrayList<>();
+        cache.onRequest = requested::add;
+        ChatClient offline = new ChatClient(SSLContext.getDefault()); // never connected, so a download fails at once
+        ChatState state = new ChatState("an");
+        runFx(() -> {
+            ProfileWindow window = new ProfileWindow(null, offline, state, new AvatarImages(offline, cache, () -> { }), cache,
+                    "an", "an", action -> { }, IO, user -> { }, user -> { }, (image, title) -> { });
+            window.show();
+            listed.forEach(state::apply);
+        });
+        waitFor(() -> fx(() -> GroupInfoDialogTest.settled(tiles(), 22, 2)), 8_000);
+        List<Node> loaded = fx(() -> thumbnails().stream().toList());
+
+        Files.write(missing, picture);
+        runFx(() -> button(showing(TITLE).get(0), "Xem thêm").fire());
+        waitFor(() -> fx(() -> GroupInfoDialogTest.settled(tiles(), 29, 1)), 8_000); // the corrupt one fails once more
+
+        Files.write(corrupt, picture);
+        runFx(() -> state.apply(ChatMessage.friend("binh", "Bình", null, "friends"))); // any state change
+        waitFor(() -> fx(() -> GroupInfoDialogTest.settled(tiles(), 30, 0)), 8_000);
+
+        assertTrue(fx(this::tiles).containsAll(loaded), "Loaded tiles are kept");
+        runFx(() -> GroupInfoDialogTest.assertRequests(listed, requested));
     }
 
     private List<Node> tiles() {
