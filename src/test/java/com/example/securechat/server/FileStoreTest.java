@@ -1,11 +1,17 @@
 package com.example.securechat.server;
 
 import com.example.securechat.common.Protocol;
+import com.sun.nio.file.ExtendedOpenOption;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileTime;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -120,6 +126,37 @@ class FileStoreTest {
         assertFalse(store.delete(null));
         assertFalse(store.delete(pending.metadata().fileId()), "An unfinished upload is not a stored file");
         pending.abort();
+    }
+    @Test void deleteConversationRemovesOnlyItsFiles() throws Exception {
+        FileStore store = new FileStore(dir);
+        var first = store(store, "dm:an:binh", "first", 1_000);
+        var second = store(store, "dm:an:binh", "second", 2_000);
+        var other = store(store, "dm:an:chi", "other", 3_000);
+        assertEquals(2, store.deleteConversation("dm:an:binh"));
+        assertTrue(store.meta(first.fileId()).isEmpty());
+        assertTrue(store.meta(second.fileId()).isEmpty());
+        assertEquals(other, store.meta(other.fileId()).orElseThrow());
+        try (var files = Files.list(dir)) { assertEquals(2, files.count()); }
+        assertEquals(0, store.deleteConversation("dm:an:binh"));
+    }
+    /** Only Windows can be made to refuse a delete this way. */
+    @Test @EnabledOnOs(OS.WINDOWS) void deleteConversationTriesEveryFileAfterAFailure() throws Exception {
+        FileStore store = new FileStore(dir);
+        var oldest = store(store, "dm:an:binh", "oldest", 1_000);
+        var middle = store(store, "dm:an:binh", "middle", 2_000);
+        var newest = store(store, "dm:an:binh", "newest", 3_000);
+        var share = Set.of(StandardOpenOption.READ, ExtendedOpenOption.NOSHARE_DELETE);
+        // The newest is tried first and the oldest last, so both failures surround a file that can be removed.
+        try (var first = Files.newByteChannel(dir.resolve(newest.fileId() + ".json"), share);
+             var last = Files.newByteChannel(dir.resolve(oldest.fileId() + ".json"), share)) {
+            IOException failure = assertThrows(IOException.class, () -> store.deleteConversation("dm:an:binh"));
+            assertEquals(1, failure.getSuppressed().length);
+            assertTrue(failure.getMessage().contains(newest.fileId()), failure.getMessage());
+        }
+        assertTrue(store.meta(middle.fileId()).isEmpty());
+        assertFalse(Files.exists(dir.resolve(middle.fileId() + ".bin")));
+        assertTrue(store.meta(newest.fileId()).isPresent());
+        assertTrue(store.meta(oldest.fileId()).isPresent());
     }
     @Test void fileNameSanitized() throws Exception {
         var upload = new FileStore(dir).begin(meta(1, "..\\..\\evil.txt"));

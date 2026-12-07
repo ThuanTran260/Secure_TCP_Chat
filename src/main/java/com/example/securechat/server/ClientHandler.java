@@ -475,6 +475,7 @@ final class ClientHandler implements Runnable {
                 server.sendToUser(me, server.friendLine(requester, FriendStore.Relation.FRIENDS));
                 server.sendToUser(requester, server.friendLine(me, FriendStore.Relation.FRIENDS));
             } else {
+                server.sendToUser(me, server.friendLine(requester, FriendStore.Relation.NONE));
                 server.sendToUser(requester, server.friendLine(me, FriendStore.Relation.NONE));
             }
         }

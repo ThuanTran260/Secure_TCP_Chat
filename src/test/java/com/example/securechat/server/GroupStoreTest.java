@@ -38,6 +38,24 @@ class GroupStoreTest {
         assertTrue(store.groupsOf("an").isEmpty());
     }
 
+    @Test void controlCharactersInNamesRejected() throws Exception {
+        GroupStore store = new GroupStore(dir.resolve("groups.json"));
+        var group = store.create("Nhóm", "an", List.of("binh"));
+        // Also at either end, where trimming would otherwise drop them unnoticed.
+        for (String name : new String[] {"a\u0007b", "a\nb", "a\u007Fb", "a\u0085b", "Tên\u0000", "\tTên"}) {
+            assertThrows(IllegalArgumentException.class, () -> store.create(name, "an", List.of("chi")), name);
+            assertThrows(IllegalArgumentException.class, () -> store.rename(group.id(), name), name);
+        }
+        assertEquals(List.of(group), store.groupsOf("an"));
+    }
+
+    @Test void storedNameWithControlCharacterStillLoads() throws Exception {
+        Path file = dir.resolve("groups.json");
+        String id = "group:" + java.util.UUID.randomUUID();
+        Files.writeString(file, "[{\"id\":\"" + id + "\",\"name\":\"a\\u0007b\",\"members\":[\"an\",\"binh\"]}]");
+        assertEquals("a\u0007b", new GroupStore(file).find(id).orElseThrow().name());
+    }
+
     @Test void addMembersAppendsInOrder() throws Exception {
         GroupStore store = new GroupStore(dir.resolve("groups.json"));
         var group = store.create("Nhóm", "an", List.of("binh"));

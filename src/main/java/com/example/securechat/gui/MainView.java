@@ -353,8 +353,7 @@ public final class MainView extends BorderPane {
             });
             decline.setOnAction(event -> {
                 accept.setDisable(true); decline.setDisable(true); responding.add(person.username());
-                // The server does not notify the decliner, so drop the request locally once the send went out.
-                run(() -> { respond(person.username(), false); Platform.runLater(() -> { if (!disposed) state.declined(person.username()); }); });
+                run(() -> respond(person.username(), false));
             });
             HBox row = new HBox(8, avatars.avatar(person.username(), name, person.avatarFileId(), 36), text, accept, decline);
             row.setAlignment(Pos.CENTER_LEFT); row.getStyleClass().add("request-row"); rows.add(row);

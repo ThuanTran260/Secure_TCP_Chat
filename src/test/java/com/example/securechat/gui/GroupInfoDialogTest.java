@@ -1,5 +1,6 @@
 package com.example.securechat.gui;
 
+import com.example.securechat.client.ChatClient;
 import com.example.securechat.model.ChatMessage;
 import com.example.securechat.testsupport.ChatPeers;
 import com.example.securechat.testsupport.TestFiles;
@@ -9,8 +10,10 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.stream.Stream;
@@ -18,8 +21,11 @@ import javafx.application.Platform;
 import javafx.scene.Node;
 import javafx.scene.Parent;
 import javafx.scene.control.Button;
+import javafx.scene.control.Labeled;
 import javafx.scene.control.TabPane;
+import javafx.scene.image.ImageView;
 import javax.imageio.ImageIO;
+import javax.net.ssl.SSLContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
@@ -27,6 +33,7 @@ import static com.example.securechat.gui.VideoPlayerTest.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class GroupInfoDialogTest {
+    private static final String GROUP = "group:00000000-0000-0000-0000-000000000001";
     private static ChatState.SharedFile file(String id, String kind) {
         return new ChatState.SharedFile(id, id + ".bin", "application/octet-stream", 1, kind, "an", 1L, null);
     }
@@ -64,6 +71,183 @@ class GroupInfoDialogTest {
 
     @Test void formatSizeIgnoresNegativeValues() {
         assertEquals("0 B", GroupInfoDialog.formatSize(-5));
+    }
+
+    @Test @Timeout(45) void listensOnlyWhileShown(@TempDir Path dir) {
+        try { Platform.startup(() -> {}); } catch (IllegalStateException alreadyStarted) { }
+        runFx(() -> {
+            Platform.setImplicitExit(false);
+            ChatState state = new ChatState("an");
+            state.apply(ChatMessage.groupInfo(GROUP, "Nhóm", List.of("an", "binh"), "an"));
+            MediaCache cache = new MediaCache(dir);
+            AvatarImages avatars = new AvatarImages(null, cache, () -> { });
+            GroupInfoDialog dialog = new GroupInfoDialog(null, null, state, avatars, cache, GROUP,
+                    action -> { }, Runnable::run, failure -> { }, user -> { });
+            assertListeners(state, avatars, 0);
+            for (int opening = 0; opening < 2; opening++) {
+                dialog.show();
+                dialog.show(); // fires the showing event again, which must not register twice
+                assertListeners(state, avatars, 1);
+                dialog.hide();
+                assertListeners(state, avatars, 0);
+            }
+            // A change made while hidden is on screen at the next opening, and later ones keep arriving.
+            state.apply(ChatMessage.groupInfo(GROUP, "Đổi lúc đóng", List.of("an", "binh"), "an"));
+            dialog.show();
+            assertTrue(shows(dialog, "Đổi lúc đóng"));
+            state.apply(ChatMessage.groupInfo(GROUP, "Đổi lúc mở", List.of("an", "binh"), "an"));
+            assertTrue(shows(dialog, "Đổi lúc mở"));
+            dialog.hide();
+        });
+    }
+
+    private static boolean shows(GroupInfoDialog dialog, String text) {
+        return nodes(dialog).stream().anyMatch(node -> node instanceof Labeled labeled && text.equals(labeled.getText()));
+    }
+
+    /** The avatar cache always keeps the listener it was built with. */
+    private static void assertListeners(ChatState state, AvatarImages avatars, int windows) {
+        assertEquals(windows, state.listenerCount(), "state listeners");
+        assertEquals(windows + 1, avatars.loadListenerCount(), "avatar load listeners");
+    }
+
+    @Test @Timeout(45) void loadingMorePhotosKeepsTheTilesAlreadyShown(@TempDir Path dir) throws Exception {
+        try { Platform.startup(() -> {}); } catch (IllegalStateException alreadyStarted) { }
+        MediaCache cache = new MediaCache(dir.resolve("cache"));
+        List<ChatMessage> listed = cachedPhotos(cache, GROUP, 30);
+        List<String> requested = new ArrayList<>();
+        cache.onRequest = requested::add;
+        ChatState state = new ChatState("an");
+        GroupInfoDialog dialog = fx(() -> {
+            Platform.setImplicitExit(false);
+            state.apply(ChatMessage.groupInfo(GROUP, "Nhóm", List.of("an", "binh"), "an"));
+            GroupInfoDialog created = new GroupInfoDialog(null, null, state, new AvatarImages(null, cache, () -> { }), cache,
+                    GROUP, action -> { }, Runnable::run, failure -> { }, user -> { });
+            created.show();
+            listed.forEach(state::apply);
+            TabPane tabs = nodes(created).stream().filter(TabPane.class::isInstance).map(TabPane.class::cast)
+                    .findFirst().orElseThrow();
+            tabs.getSelectionModel().select(1);
+            return created;
+        });
+        try {
+            List<Node> first = fx(() -> tiles(dialog));
+            assertEquals(24, first.size());
+            waitFor(() -> fx(() -> first.stream().allMatch(GroupInfoDialogTest::decoded)), 8_000);
+
+            runFx(() -> more(dialog).orElseThrow().fire());
+
+            List<Node> all = fx(() -> tiles(dialog));
+            assertEquals(30, all.size());
+            for (int i = 0; i < 24; i++) assertSame(first.get(i), all.get(i), "tile " + i);
+            runFx(() -> {
+                for (int i = 0; i < 30; i++) {
+                    String id = listed.get(i).getFileId();
+                    assertEquals(1, Collections.frequency(requested, id), "requests for photo " + i);
+                }
+                state.apply(ChatMessage.fileDeleted(listed.get(29).getFileId()));
+            });
+
+            List<Node> rebuilt = fx(() -> tiles(dialog));
+            assertEquals(29, rebuilt.size());
+            assertTrue(Collections.disjoint(all, rebuilt), "A new file list is built anew");
+        } finally { runFx(dialog::close); }
+        TestFiles.deleteWhenReleased(dir.resolve("cache")); // the tiles may still be decoding
+    }
+
+    /** The server's listing of {@code count} photos that are already in the cache, so no client is needed. */
+    static List<ChatMessage> cachedPhotos(MediaCache cache, String conversation, int count) throws IOException {
+        List<ChatMessage> lines = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            String id = UUID.randomUUID().toString();
+            Path picture = cache.pathFor(id, "dalat.png");
+            Files.createDirectories(picture.getParent());
+            ImageIO.write(new BufferedImage(8, 8, BufferedImage.TYPE_INT_RGB), "png", picture.toFile());
+            lines.add(ChatMessage.fileInfo(conversation, id, "dalat.png", "image/png", 1, "image", "an",
+                    System.currentTimeMillis()));
+        }
+        lines.add(ChatMessage.fileListEnd(conversation));
+        return lines;
+    }
+
+    @Test @Timeout(45) void failedTilesAreRetriedOnlyOnRequest(@TempDir Path dir) throws Exception {
+        try { Platform.startup(() -> {}); } catch (IllegalStateException alreadyStarted) { }
+        MediaCache cache = new MediaCache(dir.resolve("cache"));
+        List<ChatMessage> listed = cachedPhotos(cache, GROUP, 30);
+        Path missing = cache.pathFor(listed.get(12).getFileId(), "dalat.png");
+        Path corrupt = cache.pathFor(listed.get(13).getFileId(), "dalat.png");
+        byte[] picture = Files.readAllBytes(missing);
+        Files.delete(missing);
+        Files.writeString(corrupt, "not an image");
+        List<String> requested = new ArrayList<>();
+        cache.onRequest = requested::add;
+        ChatClient offline = new ChatClient(SSLContext.getDefault()); // never connected, so a download fails at once
+        ChatState state = new ChatState("an");
+        GroupInfoDialog dialog = fx(() -> {
+            Platform.setImplicitExit(false);
+            state.apply(ChatMessage.groupInfo(GROUP, "Nhóm", List.of("an", "binh"), "an"));
+            GroupInfoDialog created = new GroupInfoDialog(null, offline, state, new AvatarImages(offline, cache, () -> { }),
+                    cache, GROUP, action -> { }, Runnable::run, failure -> { }, user -> { });
+            created.show();
+            listed.forEach(state::apply);
+            TabPane tabs = nodes(created).stream().filter(TabPane.class::isInstance).map(TabPane.class::cast)
+                    .findFirst().orElseThrow();
+            tabs.getSelectionModel().select(1);
+            return created;
+        });
+        try {
+            waitFor(() -> fx(() -> settled(tiles(dialog), 22, 2)), 8_000);
+            List<Node> first = fx(() -> tiles(dialog));
+            List<Node> loaded = fx(() -> first.stream().filter(GroupInfoDialogTest::decoded).toList());
+
+            Files.write(missing, picture);
+            runFx(() -> {
+                state.apply(ChatMessage.groupInfo(GROUP, "Đổi tên", List.of("an", "binh"), "an"));
+                assertEquals(first, tiles(dialog), "A state change rebuilds nothing");
+                assertEquals(24, requested.size(), "nothing is asked for again");
+            });
+
+            runFx(() -> more(dialog).orElseThrow().fire());
+            waitFor(() -> fx(() -> settled(tiles(dialog), 29, 1)), 8_000); // the corrupt one fails once more
+            assertTrue(fx(() -> tiles(dialog)).containsAll(loaded), "Loaded tiles are kept");
+
+            Files.write(corrupt, picture);
+            runFx(() -> {
+                state.apply(ChatMessage.groupInfo(GROUP, "Đổi lần nữa", List.of("an", "binh"), "an"));
+                assertRequests(listed, requested, 2, 2);
+                dialog.hide();
+                dialog.show();
+            });
+            waitFor(() -> fx(() -> settled(tiles(dialog), 30, 0)), 8_000);
+            runFx(() -> assertEquals(3, Collections.frequency(requested, listed.get(13).getFileId())));
+        } finally { runFx(dialog::close); }
+        TestFiles.deleteWhenReleased(dir.resolve("cache")); // the tiles may still be decoding
+    }
+
+    /** How often the missing photo (12) and the corrupt one (13) were asked for; every other one once. */
+    static void assertRequests(List<ChatMessage> listed, List<String> requested, int missing, int corrupt) {
+        for (int i = 0; i < 30; i++) {
+            int expected = i == 12 ? missing : i == 13 ? corrupt : 1;
+            assertEquals(expected, Collections.frequency(requested, listed.get(i).getFileId()), "requests for photo " + i);
+        }
+    }
+
+    static boolean settled(List<Node> tiles, int decoded, int failed) {
+        return tiles.stream().filter(GroupInfoDialogTest::decoded).count() == decoded
+                && tiles.stream().filter(GroupInfoDialogTest::failed).count() == failed;
+    }
+
+    private static boolean failed(Node tile) {
+        return nodes(tile).stream().anyMatch(node -> node instanceof Labeled labeled && "⚠".equals(labeled.getText()));
+    }
+
+    private static List<Node> tiles(GroupInfoDialog dialog) {
+        return nodes(dialog).stream().filter(node -> node.getStyleClass().contains("media-tile")).toList();
+    }
+
+    private static boolean decoded(Node tile) {
+        return nodes(tile).stream().anyMatch(node -> node instanceof ImageView view
+                && view.getImage().getProgress() == 1 && !view.getImage().isError());
     }
 
     @Test @Timeout(45) void groupPhotosDownloadOnlyFromTheMediaTabOnePageAtATime(@TempDir Path dir) throws Exception {

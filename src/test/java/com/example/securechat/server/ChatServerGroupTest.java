@@ -3,13 +3,21 @@ package com.example.securechat.server;
 import com.example.securechat.common.Protocol;
 import com.example.securechat.model.ChatMessage;
 import com.example.securechat.model.JsonCodec;
+import com.example.securechat.testsupport.LogCapture;
 import com.example.securechat.testsupport.RawTlsClient;
+import com.sun.nio.file.ExtendedOpenOption;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -53,6 +61,23 @@ class ChatServerGroupTest extends ServerFeatureTestSupport {
         assertEquals(name, await(an, m -> "group_info".equals(m.getType())).getGroupName());
         an.send(ChatMessage.groupCreate("y".repeat(51), List.of("binh")));
         error(an, "INVALID_GROUP");
+    }
+
+    @Test void controlCharactersInNamesRejectedOnCreateAndRename() throws Exception {
+        RawTlsClient an = loginReady("an"), binh = loginReady("binh");
+        befriend(an, "an", binh, "binh");
+        String id = createGroup(an, List.of("binh"), List.of(binh));
+
+        for (String name : new String[] {"a\u0007b", "Tên\n"}) {
+            an.send(ChatMessage.groupCreate(name, List.of("binh")));
+            error(an, "INVALID_GROUP");
+            an.send(ChatMessage.groupRename(id, name));
+            error(an, "INVALID_GROUP");
+        }
+
+        assertEquals(1, server.groups().groupsOf("an").size());
+        assertEquals("Nhóm", server.groups().find(id).orElseThrow().name());
+        assertNoMessage(binh, m -> "group_info".equals(m.getType()));
     }
 
     @Test void memberAddsOwnFriend() throws Exception {
@@ -223,6 +248,63 @@ class ChatServerGroupTest extends ServerFeatureTestSupport {
         assertTrue(server.groups().find(id).isEmpty());
         an.send(ChatMessage.historyRequest(id));
         error(an, "UNKNOWN_CONVERSATION");
+    }
+
+    @Test void filesOfADeletedGroupAreRemoved() throws Exception {
+        RawTlsClient an = loginReady("an"), binh = loginReady("binh");
+        befriend(an, "an", binh, "binh");
+        String id = createGroup(an, List.of("binh"), List.of(binh));
+        String first = upload(an, id);
+        String second = upload(an, id);
+        String direct = upload(an, "dm:an:binh");
+
+        binh.send(ChatMessage.groupLeave(id));
+        groupInfo(binh, id);
+        assertEquals(2, server.files().list(id, 10).size(), "A group that still has a member keeps its files");
+        an.send(ChatMessage.groupLeave(id));
+        await(an, m -> "group_info".equals(m.getType()) && id.equals(m.getTo()) && m.getMembers().isEmpty());
+
+        assertTrue(server.files().list(id, 10).isEmpty());
+        for (String gone : List.of(first, second)) {
+            assertTrue(server.files().meta(gone).isEmpty());
+            assertFalse(Files.exists(dataDir.resolve("files").resolve(gone + ".bin")));
+            assertFalse(Files.exists(dataDir.resolve("files").resolve(gone + ".json")));
+        }
+        assertTrue(server.files().meta(direct).isPresent());
+        assertTrue(Files.exists(dataDir.resolve("files").resolve(direct + ".bin")));
+    }
+
+    /** Only Windows can be made to refuse a delete this way. */
+    @Test @EnabledOnOs(OS.WINDOWS) void leaveSucceedsWhenAFileCannotBeDeleted() throws Exception {
+        RawTlsClient an = loginReady("an"), binh = loginReady("binh");
+        befriend(an, "an", binh, "binh");
+        String id = createGroup(an, List.of("binh"), List.of(binh));
+        String file = upload(an, id);
+        binh.send(ChatMessage.groupLeave(id));
+        groupInfo(binh, id);
+
+        LogCapture logs = LogCapture.attach(ChatServer.LOG);
+        try (var held = Files.newByteChannel(dataDir.resolve("files").resolve(file + ".json"),
+                Set.of(StandardOpenOption.READ, ExtendedOpenOption.NOSHARE_DELETE))) {
+            an.send(ChatMessage.groupLeave(id));
+            await(an, m -> "group_info".equals(m.getType()) && id.equals(m.getTo()) && m.getMembers().isEmpty());
+        } finally {
+            logs.detach();
+        }
+        assertTrue(logs.contains(id), "The warning must say which group's files stayed: " + logs.messages());
+
+        assertTrue(server.groups().find(id).isEmpty());
+        assertTrue(server.files().meta(file).isPresent());
+    }
+
+    /** Uploads a one-byte file and waits for its message; returns the file id. */
+    private String upload(RawTlsClient client, String conversation) throws IOException {
+        String fileId = UUID.randomUUID().toString();
+        client.send(ChatMessage.fileStart(fileId, conversation, "a.bin", "application/octet-stream", 1, "file"));
+        client.send(ChatMessage.fileChunk(fileId, 0, "AQ=="));
+        client.send(ChatMessage.fileEnd(fileId));
+        await(client, m -> "message".equals(m.getType()) && fileId.equals(m.getFileId()));
+        return fileId;
     }
 
     @Test void renameNotifiesMembers() throws Exception {

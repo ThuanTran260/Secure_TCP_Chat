@@ -19,6 +19,8 @@ public final class AddFriendDialog extends Dialog<Void> {
     private final Consumer<String> openProfile;
     private final TextField query = new TextField();
     private final VBox results = new VBox(8);
+    /** Registered on the state and the avatar cache only while the dialog is shown. */
+    private final Runnable listener = this::render;
     /** Results are hidden until the first search of each opening, so stale ones from earlier are not shown. */
     private boolean searched;
 
@@ -35,10 +37,20 @@ public final class AddFriendDialog extends Dialog<Void> {
         VBox content = new VBox(12, searchRow, scroll); content.setPadding(new Insets(8)); content.setPrefWidth(400);
         getDialogPane().setContent(content);
         getDialogPane().getButtonTypes().add(new ButtonType("Đóng", ButtonBar.ButtonData.CANCEL_CLOSE));
-        setOnShowing(event -> { searched = false; query.clear(); results.getChildren().clear(); });
-        state.addListener(this::render);
+        setOnShowing(event -> { searched = false; query.clear(); results.getChildren().clear(); listen(); });
+        setOnHidden(event -> unlisten());
+    }
+
+    private void listen() {
+        unlisten(); // showing fires again for a dialog that is already open
+        state.addListener(listener);
         // Result rows are built with letter avatars first; redraw them once a photo has downloaded.
-        avatars.addLoadListener(this::render);
+        avatars.addLoadListener(listener);
+    }
+
+    private void unlisten() {
+        state.removeListener(listener);
+        avatars.removeLoadListener(listener);
     }
 
     /** Text of the result-row button for the relation between the viewer and that user. */

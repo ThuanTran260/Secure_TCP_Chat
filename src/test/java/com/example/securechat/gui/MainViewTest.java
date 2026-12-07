@@ -121,6 +121,39 @@ class MainViewTest {
                 .filter(window -> window instanceof Stage stage && stage.getOwner() == owner && stage.isShowing()).count();
     }
 
+    @Test void declinedRequestStaysLockedUntilTheServerRemovesIt() throws Exception {
+        try (ChatPeers env = ChatPeers.withFriends(dir.resolve("data"), "an", "binh")) {
+            var an = env.login("an");
+            var chi = env.login("chi");
+            MainView view = openDm(an);
+            try {
+                chi.client.sendFriendRequest("an");
+                ChatMessage request = an.await(m -> "friend".equals(m.getType()) && "incoming".equals(m.getRelation()));
+                runFx(() -> view.onMessage(request));
+                runFx(() -> buttons(view, "Từ chối").get(0).fire());
+
+                ChatMessage answer = an.await(m -> "friend".equals(m.getType()) && "none".equals(m.getRelation()));
+                assertEquals("chi", answer.getUsername());
+                assertEquals(List.of(true), fx(() -> buttons(view, "Từ chối").stream().map(Button::isDisabled).toList()));
+
+                runFx(() -> view.onMessage(answer));
+                assertEquals(List.of(), fx(() -> buttons(view, "Từ chối")));
+
+                // The same person asking again gets a fresh row whose buttons work.
+                runFx(() -> view.onMessage(request));
+                assertEquals(List.of(false), fx(() -> buttons(view, "Từ chối").stream().map(Button::isDisabled).toList()));
+            } finally { runFx(view::dispose); }
+        }
+    }
+
+    /** Buttons of the view, including those inside scroll panes, whose content is no child before a window shows them. */
+    private static List<Button> buttons(Node root, String text) {
+        return nodes(root).stream()
+                .flatMap(node -> node instanceof ScrollPane pane ? nodes(pane.getContent()).stream() : java.util.stream.Stream.of(node))
+                .filter(node -> node instanceof Button button && text.equals(button.getText()))
+                .map(Button.class::cast).toList();
+    }
+
     @Test void noTlsTextInViews() throws Exception {
         try (ChatPeers env = ChatPeers.withFriends(dir.resolve("data"), "an", "binh")) {
             var an = env.login("an");

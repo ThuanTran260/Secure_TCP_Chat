@@ -38,6 +38,25 @@ class AvatarImagesLoadTest {
         assertEquals(1, extra.get());
     }
 
+    @Test void removedLoadListenerNoLongerRuns(@TempDir Path dir) throws Exception {
+        String fileId = UUID.randomUUID().toString();
+        MediaCache cache = new MediaCache(dir);
+        ImageIO.write(new BufferedImage(8, 8, BufferedImage.TYPE_INT_ARGB), "png", cache.pathFor(fileId, "avatar.png").toFile());
+        AtomicInteger removed = new AtomicInteger();
+        CountDownLatch loaded = new CountDownLatch(1);
+        runFx(() -> {
+            AvatarImages avatars = new AvatarImages(null, cache, () -> { });
+            Runnable listener = removed::incrementAndGet;
+            avatars.addLoadListener(listener);
+            avatars.removeLoadListener(listener);
+            // Registered last, so it runs after every listener that is still there.
+            avatars.addLoadListener(loaded::countDown);
+            avatars.image(fileId);
+        });
+        assertTrue(loaded.await(10, TimeUnit.SECONDS));
+        assertEquals(0, removed.get());
+    }
+
     private static void runFx(Runnable action) throws Exception {
         CountDownLatch done = new CountDownLatch(1);
         Throwable[] failure = new Throwable[1];

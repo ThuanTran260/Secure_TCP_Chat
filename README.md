@@ -124,7 +124,7 @@ Trên màn hình đăng nhập của giao diện, chọn **Chưa có tài khoả
 
 ## 9. Kiểm thử
 
-Chạy toàn bộ **541 test** tự động (đếm từ `target/surefire-reports` sau `mvn -q test` trên nhánh `feat/zalo-social`; dùng `mvn -q clean test` để xóa báo cáo cũ trước khi đếm), gồm test hội thoại, media, client, 11 tiêu chí đầu-cuối, tính năng bạn bè/hồ sơ và nhóm:
+Chạy toàn bộ **580 test** tự động (đếm từ `target/surefire-reports` sau `mvn -q test` trên nhánh `feat/zalo-social`; dùng `mvn -q clean test` để xóa báo cáo cũ trước khi đếm), gồm test hội thoại, media, client, 11 tiêu chí đầu-cuối, tính năng bạn bè/hồ sơ và nhóm:
 
 ```powershell
 mvn -q test
@@ -258,11 +258,12 @@ Phân công agent và các quyết định tích hợp nằm tại [`docs/agent-
 - `file_start` và `file_info` có `caption` tùy chọn: tối đa 200 code point sau khi `strip()`, không có ký tự điều khiển; chuỗi rỗng coi như không có chú thích. Chỉ upload vào album mới dùng `caption`: chú thích sai trả `FILE_INVALID`; upload khác bỏ qua trường này.
 - Album `album:<username>` (không phải hội thoại chat): chỉ chủ album gửi `file_start` với kind `image`, tối đa 10 MB (`10 * 1024 * 1024`); người khác trả `NOT_MEMBER`, kind khác trả `FILE_INVALID`, quá dung lượng trả `FILE_TOO_LARGE`. Upload xong không phát vào chat, người gửi chỉ nhận thông báo hoàn tất. `file_list_request` và `file_get` trên album: chủ album hoặc bạn bè được xem (danh sách tối đa 200 mục mới nhất, kết thúc bằng `file_list_end`); người khác trả `NOT_FRIENDS`.
 - Ảnh bìa: `file_start` với kind `cover` và `to` là `avatar:<username>` (chủ tài khoản), tối đa 512 KB (`512 * 1024`, `FILE_TOO_LARGE` nếu quá), PNG có IHDR rộng tối đa 960 và cao tối đa 320. Không phải PNG hoặc vượt kích thước trả `FILE_INVALID`.
+- Mọi upload kind `image` (album và chat, bất kỳ hội thoại nào) bị giới hạn 64 triệu pixel (`MAX_IMAGE_PIXELS = 64_000_000`, rộng × cao đọc từ header PNG, JPEG, GIF, BMP; GIF động tính số frame × rộng × cao; BMP top-down có chiều cao âm được tính theo giá trị tuyệt đối): quá giới hạn, rộng/cao ≤ 0 hoặc header không đọc được trả `FILE_INVALID` và không lưu gì; định dạng khác được nhận như trước.
 - `file_delete` với `fileId` xóa một ảnh trong album của chính mình và nhận `file_deleted` với cùng `fileId`. Lỗi: `NOT_MEMBER` (không phải chủ album), `FILE_INVALID` (file không phải ảnh album, không tồn tại hoặc không xóa được). Sau khi xóa, `file_get` trả `FILE_NOT_FOUND`.
 
 **Kiểm thử**
 
-- `mvn -q test` trên nhánh này: **541 test, 0 failure** (đếm từ `target/surefire-reports`), khớp với con số ở mục 9.
+- `mvn -q test` trên nhánh này: **580 test, 0 failure** (đếm từ `target/surefire-reports`), khớp với con số ở mục 9.
 - Test mới cho tính năng này: `ChatServerFriendTest`, `ChatServerProfileTest`, `ChatClientExtTest`, `ChatStateTest`, `AvatarImagesTest`.
 - Chưa kiểm tra bằng tay: các thao tác GUI của kết bạn, hủy kết bạn, đăng xuất, tìm kiếm và hồ sơ. Trạng thái nằm tại [`docs/acceptance-zalo.md`](docs/acceptance-zalo.md) (**Chờ kiểm tra thủ công**).
 
@@ -272,10 +273,12 @@ Phân công agent và các quyết định tích hợp nằm tại [`docs/agent-
 
 - Người tạo nhóm là chủ nhóm. Thành viên xếp theo thứ tự vào nhóm: người tạo đứng đầu, rồi người được mời theo thứ tự client gửi lên (GUI **Tạo nhóm** gửi theo thứ tự bảng chữ cái của username, không theo thứ tự bấm chọn), người thêm sau được nối vào cuối. Thứ tự này quyết định chủ nhóm kế tiếp.
 - Chủ nhóm rời nhóm thì thành viên đầu tiên còn lại theo thứ tự vào nhóm thành chủ nhóm. Khi thành viên cuối cùng rời đi, nhóm bị xóa.
-- `groups.json` cũ không có trường `owner` vẫn đọc được: thành viên đầu tiên được coi là chủ nhóm.
+- Nhóm bị xóa thì các file của nhóm trong `data/files/` cũng bị xóa; nếu xóa file lỗi, server chỉ ghi log và việc rời nhóm vẫn thành công.
+- `groups.json` cũ không có trường `owner` vẫn đọc được: thành viên đầu tiên trong dữ liệu được coi là chủ nhóm. Với dữ liệu do `main` lưu, đó là người đứng đầu bảng chữ cái (`main` lưu thành viên theo bảng chữ cái), không phải người tạo.
 
 **Quyền và thông báo**
 
+- Tên nhóm (khi tạo và đổi tên) không được chứa ký tự điều khiển, nếu có server trả `INVALID_GROUP`; tên đã lưu trong `groups.json` cũ vẫn được đọc.
 - Mọi thành viên: **Thêm thành viên** (chỉ thêm được bạn của chính mình) và **Rời nhóm** (hộp xác nhận `Bạn có chắc muốn rời nhóm này?`).
 - Chỉ chủ nhóm: **Xóa khỏi nhóm** và **Đổi tên nhóm** (1–50 ký tự sau khi bỏ khoảng trắng đầu/cuối). GUI ẩn **Đổi tên nhóm** và **Xóa khỏi nhóm** với người không phải chủ, nên người dùng thường không bấm được hai nút này. Server trả `NOT_OWNER` và GUI hiện `Chỉ trưởng nhóm mới làm được việc này` chỉ khi cửa sổ chưa kịp cập nhật quyền sau khi quyền chủ nhóm đổi.
 - Người bị xóa hoặc vừa rời nhóm mất nhóm khỏi danh sách ngay; yêu cầu lịch sử hoặc danh sách file của nhóm đó nhận `NOT_MEMBER`.

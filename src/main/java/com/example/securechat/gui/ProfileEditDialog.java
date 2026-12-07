@@ -11,8 +11,12 @@ import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.time.format.ResolverStyle;
 import java.util.Objects;
+import java.util.concurrent.Callable;
+import java.util.concurrent.Executor;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
+import javafx.application.Platform;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.control.*;
@@ -43,8 +47,18 @@ public final class ProfileEditDialog extends Dialog<ProfileEditDialog.Result> {
 
     private byte[] avatarPng;
     private byte[] coverPng;
+    private final Executor work;
+    private final Consumer<Path> avatarPick;
+    private final Consumer<Path> coverPick;
+    private final Button changeAvatar = new Button("Đổi ảnh đại diện");
+    private final Button changeCover = new Button("Đổi ảnh bìa");
+    private final Label problem = errorLabel();
+    private final Runnable validate;
+    /** A picked file is being read; nothing can be saved or picked until it is done. */
+    private boolean converting;
 
-    public ProfileEditDialog(Window owner, ChatState state, AvatarImages avatars, String me) {
+    public ProfileEditDialog(Window owner, ChatState state, AvatarImages avatars, String me, Executor work) {
+        this.work = work;
         initOwner(owner); setTitle("Chỉnh sửa"); setHeaderText("Thông tin cá nhân");
         getDialogPane().getStylesheets().add(ChatApp.class.getResource("zalo.css").toExternalForm());
         ChatState.ProfileInfo info = state.profileInfo(me).orElse(null);
@@ -58,10 +72,8 @@ public final class ProfileEditDialog extends Dialog<ProfileEditDialog.Result> {
         ImageView coverPreview = new ImageView();
         coverPreview.setFitWidth(240); coverPreview.setFitHeight(80); coverPreview.setPreserveRatio(true);
         show(coverPreview, false);
-        Button changeAvatar = new Button("Đổi ảnh đại diện"); changeAvatar.getStyleClass().add("secondary-button");
-        Button changeCover = new Button("Đổi ảnh bìa"); changeCover.getStyleClass().add("secondary-button");
+        changeAvatar.getStyleClass().add("secondary-button"); changeCover.getStyleClass().add("secondary-button");
         HBox pickers = new HBox(10, changeAvatar, changeCover); pickers.setAlignment(Pos.CENTER);
-        Label problem = errorLabel();
 
         TextField name = new TextField(current); name.setPromptText("Tên hiển thị");
         DatePicker birthDate = birthDatePicker(info == null ? null : info.birthDate());
@@ -90,11 +102,11 @@ public final class ProfileEditDialog extends Dialog<ProfileEditDialog.Result> {
                 genderCode(gender.getValue()), bio.getText().strip());
         Form before = form.get();
         javafx.scene.Node confirm = getDialogPane().lookupButton(save);
-        Runnable validate = () -> {
+        validate = () -> {
             Form after = form.get();
             show(birthProblem, after.birthDate() == null);
             boolean changed = !after.equals(before) || avatarPng != null || coverPng != null;
-            confirm.setDisable(!validName(after.displayName()) || after.birthDate() == null || !changed);
+            confirm.setDisable(converting || !validName(after.displayName()) || after.birthDate() == null || !changed);
         };
         name.textProperty().addListener((observable, previous, value) -> validate.run());
         birthDate.getEditor().textProperty().addListener((observable, previous, value) -> validate.run());
@@ -102,36 +114,66 @@ public final class ProfileEditDialog extends Dialog<ProfileEditDialog.Result> {
         bio.textProperty().addListener((observable, previous, value) -> validate.run());
         validate.run();
 
+        avatarPick = file -> convert(() -> {
+            if (Files.size(file) > MAX_SOURCE_BYTES) throw new IOException("Ảnh quá lớn (tối đa 15 MB)");
+            return AvatarImages.toAvatarPng(Files.readAllBytes(file));
+        }, png -> {
+            avatarPng = png;
+            avatarPreview.getChildren().setAll(Avatars.of(me, name.getText(), image(png), 96));
+        });
+        coverPick = file -> convert(() -> coverFrom(file), png -> {
+            coverPng = png;
+            coverPreview.setImage(image(png));
+            show(coverPreview, true);
+            getDialogPane().getScene().getWindow().sizeToScene();
+        });
         changeAvatar.setOnAction(event -> {
             File file = chooseImage("Đổi ảnh đại diện");
-            if (file == null) return;
-            try {
-                if (file.length() > MAX_SOURCE_BYTES) throw new IOException("Ảnh quá lớn (tối đa 15 MB)");
-                avatarPng = AvatarImages.toAvatarPng(Files.readAllBytes(file.toPath()));
-                avatarPreview.getChildren().setAll(Avatars.of(me, name.getText(), image(avatarPng), 96));
-                show(problem, false);
-                validate.run();
-            } catch (IOException | RuntimeException failure) {
-                problem.setText(failure.getMessage() == null ? "Không thể đọc ảnh" : failure.getMessage());
-                show(problem, true);
-            }
+            if (file != null) pickAvatar(file.toPath());
         });
         changeCover.setOnAction(event -> {
             File file = chooseImage("Đổi ảnh bìa");
-            if (file == null) return;
-            try {
-                coverPng = coverFrom(file.toPath());
-                coverPreview.setImage(image(coverPng));
-                show(coverPreview, true);
-                show(problem, false);
-                getDialogPane().getScene().getWindow().sizeToScene();
-                validate.run();
-            } catch (IllegalArgumentException failure) {
-                problem.setText(failure.getMessage());
-                show(problem, true);
-            }
+            if (file != null) pickCover(file.toPath());
         });
         setResultConverter(button -> button == save ? changes(before, form.get(), avatarPng, coverPng) : null);
+    }
+
+    /** What the pickers do with the chosen file. */
+    void pickAvatar(Path file) { avatarPick.accept(file); }
+
+    void pickCover(Path file) { coverPick.accept(file); }
+
+    /** Runs {@code conversion} on {@code work} and hands its PNG to {@code apply} on the FX thread. */
+    private void convert(Callable<byte[]> conversion, Consumer<byte[]> apply) {
+        converting(true);
+        work.execute(() -> {
+            byte[] png = null;
+            String error = "Không thể đọc ảnh";
+            try {
+                png = conversion.call();
+            } catch (Exception failure) {
+                if (failure.getMessage() != null) error = failure.getMessage();
+            } finally {
+                // Also after an Error such as running out of memory, so the pickers do not stay disabled.
+                byte[] result = png;
+                String message = error;
+                Platform.runLater(() -> converted(result, message, apply));
+            }
+        });
+    }
+
+    private void converted(byte[] png, String error, Consumer<byte[]> apply) {
+        if (!isShowing()) return;
+        converting(false);
+        if (png == null) problem.setText(error); else apply.accept(png);
+        show(problem, png == null);
+        validate.run(); // again, now that a new picture counts as a change
+    }
+
+    private void converting(boolean busy) {
+        converting = busy;
+        changeAvatar.setDisable(busy); changeCover.setDisable(busy);
+        validate.run();
     }
 
     private File chooseImage(String title) {

@@ -99,6 +99,11 @@ public final class AvatarImages {
     /** Registers another view to redraw whenever an avatar photo finishes loading (FX thread). */
     public void addLoadListener(Runnable listener) { loadListeners.add(Objects.requireNonNull(listener)); }
 
+    public void removeLoadListener(Runnable listener) { loadListeners.remove(listener); }
+
+    /** For tests: how many views redraw on a load, the constructor's one included. */
+    int loadListenerCount() { return loadListeners.size(); }
+
     /** The decoded photo, or null when there is none yet (missing, still downloading or unreadable). */
     public Image image(String fileId) {
         if (fileId == null || fileId.isBlank()) return null;

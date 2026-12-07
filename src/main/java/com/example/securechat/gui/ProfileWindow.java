@@ -5,7 +5,9 @@ import com.example.securechat.model.ConversationIds;
 import java.io.File;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.Executor;
@@ -63,6 +65,9 @@ public final class ProfileWindow {
     private final VBox photos = new VBox(10);
     /** Kept for the life of the window, so a new album list or a reopening shows as many photos as before. */
     private final TilePages pages = new TilePages();
+    /** The posts of {@code shownPhotos} by file id, so "Xem thêm" does not decode the shown photos again. */
+    private final Map<String, Node> tiles = new HashMap<>();
+    /** Registered on the state and the avatar cache only while the window is shown. */
     private final Runnable listener = this::render;
     /** Shows the photo chooser (null result = cancelled); tests replace it, the native dialog cannot be driven. */
     Function<FileChooser, File> openDialog = chooser -> chooser.showOpenDialog(stage);
@@ -99,9 +104,7 @@ public final class ProfileWindow {
         Scene scene = new Scene(scroll, WIDTH, HEIGHT);
         scene.getStylesheets().add(ChatApp.class.getResource("zalo.css").toExternalForm());
         stage.initOwner(owner); stage.setTitle("Thông tin tài khoản"); stage.setScene(scene);
-        stage.setOnHidden(event -> state.removeListener(listener));
-        // The avatar is a letter circle until the photo has downloaded.
-        avatars.addLoadListener(() -> { if (stage.isShowing()) render(); });
+        stage.setOnHidden(event -> { state.removeListener(listener); avatars.removeLoadListener(listener); });
     }
 
     /** Opens the window; one that is already open is brought to the front and fetched again. */
@@ -118,6 +121,8 @@ public final class ProfileWindow {
         requestedFor = state.profileStale(username) ? relation() : null;
         requestProfile();
         state.addListener(listener);
+        // The avatar is a letter circle until the photo has downloaded.
+        avatars.addLoadListener(listener);
         render();
         stage.show();
     }
@@ -144,7 +149,7 @@ public final class ProfileWindow {
                 : state.person(username).map(ChatState.Person::avatarFileId).orElse(null));
         if (!model.equals(shownModel)) { shownModel = model; renderModel(model); }
         List<ChatState.SharedFile> files = model.showDetails() ? state.sharedFiles(ConversationIds.album(username)) : null;
-        if (!Objects.equals(files, shownPhotos)) { shownPhotos = files; renderPhotos(files); }
+        if (!Objects.equals(files, shownPhotos)) { shownPhotos = files; tiles.clear(); renderPhotos(files); }
     }
 
     private void renderAvatar(String displayName, String fileId) {
@@ -222,7 +227,7 @@ public final class ProfileWindow {
     }
 
     private void editProfile() {
-        new ProfileEditDialog(stage, state, avatars, me).showAndWait().ifPresent(result -> runIfShowing(() -> {
+        new ProfileEditDialog(stage, state, avatars, me, work).showAndWait().ifPresent(result -> runIfShowing(() -> {
             ProfileEditDialog.apply(client, result);
             // The profile broadcast carries no birth date, gender or bio.
             client.requestProfile(me);
@@ -307,7 +312,7 @@ public final class ProfileWindow {
             left -= visible.size();
             Label date = new Label(day.label()); date.getStyleClass().add("muted");
             FlowPane grid = new FlowPane(8, 8);
-            for (ChatState.SharedFile file : visible) grid.getChildren().add(photo(file, files));
+            for (ChatState.SharedFile file : visible) grid.getChildren().add(tiles.computeIfAbsent(file.fileId(), id -> photo(file, files)));
             photos.getChildren().addAll(date, grid);
         }
         if (pages.hasMore(files.size())) {
@@ -321,14 +326,21 @@ public final class ProfileWindow {
         Label placeholder = new Label("…"); placeholder.getStyleClass().add("media-tile-label");
         StackPane tile = new StackPane(placeholder); tile.getStyleClass().add("media-tile");
         tile.setMinSize(TILE, TILE); tile.setPrefSize(TILE, TILE); tile.setMaxSize(TILE, TILE);
+        VBox post = new VBox(4, tile);
+        Runnable failed = () -> {
+            placeholder.setText("⚠"); tile.getChildren().setAll(placeholder); tile.setCursor(Cursor.DEFAULT); tile.setOnMouseClicked(null);
+            // Forgotten, so "Xem thêm" or a reopening asks again; a state change alone does not redraw the photos.
+            tiles.remove(file.fileId(), post);
+        };
         load(file.fileId(), file.fileName(), uri -> {
             if (source != shownPhotos) return; // The timeline was rebuilt meanwhile.
-            ImageView view = new ImageView(new Image(uri, TILE, TILE, true, true, true));
+            Image image = new Image(uri, TILE, TILE, true, true, true);
+            image.errorProperty().addListener((observable, previous, error) -> failed.run()); // decoding is in the background
+            ImageView view = new ImageView(image);
             view.setFitWidth(TILE); view.setFitHeight(TILE); view.setPreserveRatio(true);
             tile.getChildren().setAll(view); tile.setCursor(Cursor.HAND);
             tile.setOnMouseClicked(event -> preview.accept(new Image(uri, 0, 0, true, true, true), file.fileName()));
-        }, () -> placeholder.setText("⚠"));
-        VBox post = new VBox(4, tile);
+        }, failed);
         if (file.caption() != null && !file.caption().isBlank()) {
             Label caption = new Label(file.caption()); caption.setWrapText(true); caption.setMaxWidth(TILE);
             post.getChildren().add(caption);

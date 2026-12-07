@@ -92,9 +92,16 @@ public final class GroupStore {
         return groups.values().stream().filter(g -> g.members().contains(username)).toList();
     }
 
-    private static String validName(String name) {
+    /**
+     * The trimmed name, 1-50 characters, or {@link IllegalArgumentException}. Control characters are looked for
+     * before trimming, which would otherwise drop those at either end unnoticed. Stored names are not checked.
+     */
+    static String validName(String name) {
         String trimmed = name == null ? "" : name.trim();
-        if (trimmed.isEmpty() || trimmed.length() > MAX_NAME_LENGTH) throw new IllegalArgumentException("Invalid group name");
+        if (trimmed.isEmpty() || trimmed.length() > MAX_NAME_LENGTH
+                || name.codePoints().anyMatch(Character::isISOControl)) {
+            throw new IllegalArgumentException("Invalid group name");
+        }
         return trimmed;
     }
 

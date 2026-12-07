@@ -41,10 +41,14 @@ public final class GroupInfoDialog extends Dialog<Void> {
     private final Button rename = new Button("Đổi tên nhóm");
     private final Button addMembers = new Button("Thêm thành viên");
     private final VBox memberRows = new VBox(8);
+    /** Registered on the state and the avatar cache only while the dialog is shown. */
+    private final Runnable listener = this::render;
     private final FlowPane mediaGrid = new FlowPane(8, 8);
     /** The media grid with the button that asks for its next page. */
     private final VBox mediaBox = new VBox(mediaGrid);
     private final TilePages mediaPages = new TilePages();
+    /** The tiles of {@code shownFiles} by file id, so "Xem thêm" does not decode the shown photos again. */
+    private final Map<String, Node> mediaTiles = new HashMap<>();
     /** Tiles download as they are built, so none is built before the media tab has been selected. */
     private boolean mediaOpened;
     private final VBox fileRows = new VBox(10);
@@ -85,18 +89,29 @@ public final class GroupInfoDialog extends Dialog<Void> {
         VBox content = new VBox(12, top, tabs, leave); content.setPadding(new Insets(8)); content.setPrefSize(440, 520);
         VBox.setVgrow(tabs, Priority.ALWAYS);
         getDialogPane().setContent(content);
+        // Taken now: a closed dialog's pane has no scene when the showing event of its next opening fires.
+        Window window = getDialogPane().getScene().getWindow();
         setOnShowing(event -> {
-            Window window = getDialogPane().getScene().getWindow();
             media = new MediaBubbles(client, cache, work, window, errors);
             shownFiles = null;
             mediaOpened = photos.isSelected();
             runner.accept(() -> client.requestFileList(groupId));
             refresh();
+            listen();
         });
-        setOnHidden(event -> { if (media != null) media.dispose(); media = null; });
-        state.addListener(this::render);
+        setOnHidden(event -> { unlisten(); if (media != null) media.dispose(); media = null; });
+    }
+
+    private void listen() {
+        unlisten(); // showing fires again for a dialog that is already open
+        state.addListener(listener);
         // Member rows are built with letter avatars first; redraw them once a photo has downloaded.
-        avatars.addLoadListener(this::render);
+        avatars.addLoadListener(listener);
+    }
+
+    private void unlisten() {
+        state.removeListener(listener);
+        avatars.removeLoadListener(listener);
     }
 
     /** Files shown under Ảnh/Video: images and videos, in the given order. */
@@ -207,6 +222,7 @@ public final class GroupInfoDialog extends Dialog<Void> {
 
     private void renderFiles(List<ChatState.SharedFile> files) {
         fileRows.getChildren().clear();
+        mediaTiles.clear();
         List<ChatState.SharedFile> visual = media(files), documents = documents(files);
         mediaPane.getChildren().setAll(visual.isEmpty() ? empty("Chưa có ảnh hoặc video") : scroll(mediaBox));
         filePane.getChildren().setAll(documents.isEmpty() ? empty("Chưa có file") : scroll(fileRows));
@@ -220,7 +236,7 @@ public final class GroupInfoDialog extends Dialog<Void> {
         if (!mediaOpened) return;
         List<ChatState.SharedFile> source = shownFiles, visual = media(source);
         for (ChatState.SharedFile file : visual.subList(0, mediaPages.shown(visual.size())))
-            mediaGrid.getChildren().add(tile(file, source));
+            mediaGrid.getChildren().add(mediaTiles.computeIfAbsent(file.fileId(), id -> tile(file, source)));
         if (mediaPages.hasMore(visual.size())) {
             Button more = new Button("Xem thêm"); more.getStyleClass().add("small-button");
             VBox.setMargin(more, new Insets(0, 0, 10, 0));
@@ -251,13 +267,20 @@ public final class GroupInfoDialog extends Dialog<Void> {
             tile.setCursor(Cursor.HAND); tile.setOnMouseClicked(event -> owner.preview(message));
             return tile;
         }
+        Runnable failed = () -> {
+            label.setText("⚠"); tile.getChildren().setAll(label); tile.setCursor(Cursor.DEFAULT); tile.setOnMouseClicked(null);
+            // Forgotten, so "Xem thêm" or a reopening asks again; a state change alone does not redraw the grid.
+            mediaTiles.remove(file.fileId(), tile);
+        };
         try {
             // Off the FX thread: the cache downloads on its own pool and answers when the file is complete.
             cache.get(client, file.fileId(), file.fileName()).whenComplete((path, failure) -> Platform.runLater(() -> {
                 if (source != shownFiles || media != owner) return; // The list was rebuilt or the panel closed meanwhile.
-                if (failure != null || path == null) { label.setText("⚠"); return; }
+                if (failure != null || path == null) { failed.run(); return; }
                 String uri = path.toUri().toString();
-                ImageView view = new ImageView(new Image(uri, TILE, TILE, true, true, true));
+                Image image = new Image(uri, TILE, TILE, true, true, true);
+                image.errorProperty().addListener((observable, previous, error) -> failed.run()); // decoding is in the background
+                ImageView view = new ImageView(image);
                 view.setFitWidth(TILE); view.setFitHeight(TILE); view.setPreserveRatio(true);
                 tile.getChildren().setAll(view); tile.setCursor(Cursor.HAND);
                 tile.setOnMouseClicked(event -> owner.preview(new Image(uri, 0, 0, true, true, true), file.fileName()));

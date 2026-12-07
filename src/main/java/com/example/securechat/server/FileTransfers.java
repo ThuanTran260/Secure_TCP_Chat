@@ -6,8 +6,6 @@ import com.example.securechat.model.ConversationIds;
 import com.example.securechat.model.JsonCodec;
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.ByteBuffer;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Arrays;
@@ -34,9 +32,8 @@ public final class FileTransfers {
     static final int MAX_COVER_HEIGHT = 320;
     static final long MAX_ALBUM_BYTES = 10 * 1024 * 1024;
     static final int MAX_CAPTION_CODE_POINTS = 200;
-    private static final byte[] PNG_SIGNATURE = {(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
-    private static final int IHDR_TYPE = 0x49484452; // "IHDR"
-    private static final int PNG_HEADER_BYTES = 24; // signature, chunk length, chunk type, width, height
+    /** Keeps 48/50 MP phone photos and refuses decompression bombs such as 16000 x 16000. */
+    static final long MAX_IMAGE_PIXELS = 64_000_000;
     private static final Duration BULK_WAIT = Duration.ofSeconds(30);
     private final ChatServer server;
     private final Map<Integer, FileStore.Upload> uploads = new ConcurrentHashMap<>();
@@ -165,9 +162,7 @@ public final class FileTransfers {
                     return;
                 }
             }
-            boolean cover = COVER_KIND.equals(upload.metadata().kind());
-            FileStore.FileMeta meta = !avatarUpload ? upload.complete() : upload.complete(part -> requirePng(part,
-                    cover ? MAX_COVER_WIDTH : MAX_AVATAR_PIXELS, cover ? MAX_COVER_HEIGHT : MAX_AVATAR_PIXELS));
+            FileStore.FileMeta meta = upload.complete(contentCheck(upload.metadata()));
             uploads.remove(session.id(), upload);
             if (privateUpload) {
                 // No history, no broadcast. Only the uploader gets the usual completion notice, so the
@@ -187,24 +182,38 @@ public final class FileTransfers {
         }
     }
 
+    /** What a completed upload must pass before it is stored. */
+    private static FileStore.PartCheck contentCheck(FileStore.FileMeta meta) {
+        if (ConversationIds.isAvatar(meta.conversationId())) {
+            boolean cover = COVER_KIND.equals(meta.kind());
+            return part -> requirePng(part,
+                    cover ? MAX_COVER_WIDTH : MAX_AVATAR_PIXELS, cover ? MAX_COVER_HEIGHT : MAX_AVATAR_PIXELS);
+        }
+        return "image".equals(meta.kind()) ? FileTransfers::requireViewableSize : part -> { };
+    }
+
+    /**
+     * Refuses an image declaring more than {@link #MAX_IMAGE_PIXELS} pixels over all its frames, or none: every
+     * viewer's client decodes it in full. Other content passes, because those clients cannot decode it at all.
+     * Throws {@link IllegalStateException} to refuse.
+     */
+    private static void requireViewableSize(Path file) throws IOException {
+        ImageHeaders.read(file).ifPresent(size -> {
+            if (size.width() < 1 || size.height() < 1 || (long) size.width() * size.height() * size.frames() > MAX_IMAGE_PIXELS) {
+                throw new IllegalStateException("Image dimensions out of range");
+            }
+        });
+    }
+
     /**
      * Accepts only a PNG whose IHDR declares at most {@code maxWidth} x {@code maxHeight}. Every client
      * decodes avatars and covers on its UI thread, so a file claiming huge dimensions must never be stored.
      * Throws {@link IllegalStateException} for anything else.
      */
     static void requirePng(Path file, int maxWidth, int maxHeight) throws IOException {
-        byte[] head = new byte[PNG_HEADER_BYTES];
-        try (InputStream in = Files.newInputStream(file)) {
-            if (in.readNBytes(head, 0, head.length) < head.length) throw new IllegalStateException("Image is not a PNG");
-        }
-        ByteBuffer buffer = ByteBuffer.wrap(head);
-        for (byte expected : PNG_SIGNATURE) {
-            if (buffer.get() != expected) throw new IllegalStateException("Image is not a PNG");
-        }
-        buffer.getInt(); // IHDR length; the type that follows is what identifies the chunk
-        if (buffer.getInt() != IHDR_TYPE) throw new IllegalStateException("Image is not a PNG");
-        int width = buffer.getInt();
-        int height = buffer.getInt();
+        ImageHeaders.Size size = ImageHeaders.png(file);
+        int width = size.width();
+        int height = size.height();
         if (width < 1 || height < 1 || width > maxWidth || height > maxHeight) {
             throw new IllegalStateException("Image dimensions out of range");
         }

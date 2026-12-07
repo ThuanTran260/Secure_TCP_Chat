@@ -242,15 +242,6 @@ public final class ChatState {
         }
     }
 
-    /** Drops an incoming request locally; the server tells only the requester about a decline. */
-    public void declined(String requester) {
-        if (requester == null) return;
-        Person known = people.get(requester.trim().toLowerCase(Locale.ROOT));
-        if (known == null || !"incoming".equals(known.relation())) return;
-        people.put(known.username(), new Person(known.username(), known.displayName(), known.avatarFileId(), "none"));
-        notifyListeners();
-    }
-
     public Optional<Person> person(String username) {
         return username == null ? Optional.empty() : Optional.ofNullable(people.get(username.trim().toLowerCase(Locale.ROOT)));
     }
@@ -301,6 +292,8 @@ public final class ChatState {
     }
     public void addListener(Runnable listener) { listeners.add(Objects.requireNonNull(listener)); }
     public void removeListener(Runnable listener) { listeners.remove(listener); }
+    /** For tests: how many views are following this state. */
+    int listenerCount() { return listeners.size(); }
     private void notifyListeners() { List.copyOf(listeners).forEach(Runnable::run); }
     private static long timestamp(ChatMessage message) { return message.getTimestamp() == null ? 0L : message.getTimestamp(); }
 }

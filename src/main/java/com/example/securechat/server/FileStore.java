@@ -88,6 +88,26 @@ public final class FileStore {
         return true;
     }
 
+    /**
+     * Removes every completed file of one conversation, each as {@link #delete} does; returns how many. A file
+     * that cannot be removed does not stop the others: the first failure is thrown afterwards, with the later
+     * ones suppressed in it.
+     */
+    public synchronized int deleteConversation(String conversationId) throws IOException {
+        int deleted = 0;
+        IOException failure = null;
+        for (StoredFile file : list(conversationId, Integer.MAX_VALUE)) {
+            try {
+                if (delete(file.meta().fileId())) deleted++;
+            } catch (IOException e) {
+                if (failure == null) failure = e;
+                else failure.addSuppressed(e);
+            }
+        }
+        if (failure != null) throw failure;
+        return deleted;
+    }
+
     public InputStream open(String fileId) throws IOException { return Files.newInputStream(path(fileId, ".bin")); }
 
     private Path path(String id, String suffix) {
