@@ -444,7 +444,7 @@ public final class MainView extends BorderPane {
             case "NOT_OWNER" -> "Chỉ trưởng nhóm mới làm được việc này";
             case "NOT_FRIENDS" -> "Hai bạn chưa là bạn bè";
             case "USER_NOT_FOUND" -> "Không tìm thấy người dùng";
-            case "INVALID_PROFILE" -> "Tên hiển thị phải có 1–30 ký tự";
+            case "INVALID_PROFILE" -> "Thông tin hồ sơ không hợp lệ";
             case "INVALID_QUERY" -> "Từ khóa tìm kiếm không hợp lệ";
             case "AVATAR_TOO_LARGE" -> "Ảnh đại diện vượt quá 256 KB";
             default -> code;

@@ -305,6 +305,14 @@ class ProfileWindowTest {
         assertTrue(popup.contains("Ảnh vượt quá 10 MB"), popup.toString());
     }
 
+    /** The server uses this code for every profile field, not only the display name. */
+    @Test void refusedProfileChangeShowsAGeneralMessage() {
+        runFx(() -> view.onMessage(ChatMessage.error("INVALID_PROFILE", null, null)));
+
+        List<String> popup = fx(() -> texts(showing("Secure Chat").get(0)));
+        assertTrue(popup.contains("Thông tin hồ sơ không hợp lệ"), popup.toString());
+    }
+
     @Test void commandsAfterLogoutAreDropped() {
         // A photo upload may fail after logout and still report through the command runner.
         runFx(() -> { view.dispose(); view.run(() -> fail("Must not run after logout")); });
