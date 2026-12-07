@@ -6,8 +6,6 @@ import com.example.securechat.model.ConversationIds;
 import com.example.securechat.model.JsonCodec;
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.ByteBuffer;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Arrays;
@@ -36,9 +34,6 @@ public final class FileTransfers {
     static final int MAX_CAPTION_CODE_POINTS = 200;
     /** Keeps 48/50 MP phone photos and refuses decompression bombs such as 16000 x 16000. */
     static final long MAX_IMAGE_PIXELS = 64_000_000;
-    private static final byte[] PNG_SIGNATURE = {(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
-    private static final int IHDR_TYPE = 0x49484452; // "IHDR"
-    private static final int PNG_HEADER_BYTES = 24; // signature, chunk length, chunk type, width, height
     private static final Duration BULK_WAIT = Duration.ofSeconds(30);
     private final ChatServer server;
     private final Map<Integer, FileStore.Upload> uploads = new ConcurrentHashMap<>();
@@ -216,18 +211,9 @@ public final class FileTransfers {
      * Throws {@link IllegalStateException} for anything else.
      */
     static void requirePng(Path file, int maxWidth, int maxHeight) throws IOException {
-        byte[] head = new byte[PNG_HEADER_BYTES];
-        try (InputStream in = Files.newInputStream(file)) {
-            if (in.readNBytes(head, 0, head.length) < head.length) throw new IllegalStateException("Image is not a PNG");
-        }
-        ByteBuffer buffer = ByteBuffer.wrap(head);
-        for (byte expected : PNG_SIGNATURE) {
-            if (buffer.get() != expected) throw new IllegalStateException("Image is not a PNG");
-        }
-        buffer.getInt(); // IHDR length; the type that follows is what identifies the chunk
-        if (buffer.getInt() != IHDR_TYPE) throw new IllegalStateException("Image is not a PNG");
-        int width = buffer.getInt();
-        int height = buffer.getInt();
+        ImageHeaders.Size size = ImageHeaders.png(file);
+        int width = size.width();
+        int height = size.height();
         if (width < 1 || height < 1 || width > maxWidth || height > maxHeight) {
             throw new IllegalStateException("Image dimensions out of range");
         }

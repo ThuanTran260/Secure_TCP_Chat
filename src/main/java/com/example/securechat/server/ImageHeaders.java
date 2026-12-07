@@ -46,8 +46,11 @@ final class ImageHeaders {
         try (var in = Files.newInputStream(file)) {
             length = in.readNBytes(head, 0, head.length);
         }
-        try (DataInputStream in = new DataInputStream(new BufferedInputStream(Files.newInputStream(file)))) {
-            if (startsWith(head, length, PNG)) return Optional.of(png(in));
+        try (DataInputStream in = open(file)) {
+            if (startsWith(head, length, PNG)) {
+                in.skipNBytes(PNG.length);
+                return Optional.of(ihdr(in));
+            }
             if (startsWith(head, length, JPEG)) return Optional.of(jpeg(in));
             if (startsWith(head, length, GIF87) || startsWith(head, length, GIF89)) return Optional.of(gif(in));
             if (startsWith(head, length, BMP)) return Optional.of(bmp(in));
@@ -57,8 +60,23 @@ final class ImageHeaders {
         }
     }
 
-    private static Size png(DataInputStream in) throws IOException {
-        in.skipNBytes(PNG.length + 4); // signature and IHDR length
+    /** The size a PNG declares; {@link IllegalStateException} when the file is not a readable PNG. */
+    static Size png(Path file) throws IOException {
+        try (DataInputStream in = open(file)) {
+            if (!Arrays.equals(in.readNBytes(PNG.length), PNG)) throw new IllegalStateException("Image is not a PNG");
+            return ihdr(in);
+        } catch (EOFException e) {
+            throw unreadable();
+        }
+    }
+
+    private static DataInputStream open(Path file) throws IOException {
+        return new DataInputStream(new BufferedInputStream(Files.newInputStream(file)));
+    }
+
+    /** Reads the first chunk, which follows the signature. */
+    private static Size ihdr(DataInputStream in) throws IOException {
+        in.skipNBytes(4); // chunk length; the type that follows is what identifies the chunk
         if (in.readInt() != IHDR_TYPE) throw unreadable();
         int width = in.readInt();
         return new Size(width, in.readInt());
