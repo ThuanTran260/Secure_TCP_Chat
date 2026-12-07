@@ -10,11 +10,13 @@ import org.junit.jupiter.api.Timeout;
 
 import java.io.ByteArrayOutputStream;
 import java.nio.file.Files;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Base64;
 import java.util.Random;
+import java.util.TimeZone;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
@@ -355,6 +357,24 @@ class ChatServerProfileTest extends ServerFeatureTestSupport {
         }
         assertNoMessage(binh, ChatServerProfileTest::isAnProfile);
         assertEquals(new ProfileStore.Profile("an", "an", null, null, null, null, null), server.profiles().get("an"));
+    }
+
+    /** At 01:00 in Vietnam the UTC date is still yesterday, yet that local day is a valid birth date. */
+    @Test void birthDateMayBeTodayInTheServersTimeZone() throws Exception {
+        TimeZone original = TimeZone.getDefault();
+        TimeZone.setDefault(TimeZone.getTimeZone("GMT+07:00"));
+        try {
+            clock.advance(Duration.ofHours(18)); // 2026-01-01T18:00Z, already 2026-01-02 locally
+            RawTlsClient an = loginReady("an");
+
+            an.send(ChatMessage.profileUpdate(null, null, "2026-01-02", null, null, null));
+            ChatMessage answer = await(an, m -> isAnProfile(m) || "error".equals(m.getType()));
+
+            assertEquals("profile", answer.getType(), answer.getContent());
+            assertEquals("2026-01-02", server.profiles().get("an").birthDate());
+            an.send(ChatMessage.profileUpdate(null, null, "2026-01-03", null, null, null));
+            error(an, "INVALID_PROFILE");
+        } finally { TimeZone.setDefault(original); }
     }
 
     @Test void coverFileIdMustBeOwnCover() throws Exception {

@@ -14,6 +14,7 @@ import com.example.securechat.model.MessageType;
 import java.io.IOException;
 import java.net.SocketTimeoutException;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -508,7 +509,8 @@ final class ClientHandler implements Runnable {
         try {
             String name = message.getDisplayName() == null ? null : ProfileStore.normalizeDisplayName(message.getDisplayName());
             String birthDate = message.getBirthDate() == null ? null
-                    : ProfileStore.normalizeBirthDate(message.getBirthDate(), LocalDate.now(server.clock()));
+                    : ProfileStore.normalizeBirthDate(message.getBirthDate(),
+                            LocalDate.now(server.clock().withZone(ZoneId.systemDefault())));
             String gender = message.getGender() == null ? null : ProfileStore.normalizeGender(message.getGender());
             String bio = message.getBio() == null ? null : ProfileStore.normalizeBio(message.getBio());
             if (avatarFileId != null && !ownsProfileImage(me, avatarFileId, FileTransfers.AVATAR_KIND)) {
