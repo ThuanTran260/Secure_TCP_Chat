@@ -8,6 +8,7 @@ import java.time.ZoneId;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.Executor;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -28,8 +29,8 @@ import javafx.stage.Window;
 /**
  * One user's profile page: cover, avatar, relation buttons, personal information, shared groups and the photo
  * timeline; on my own page also editing the profile and posting or deleting photos. It follows
- * {@link ChatState} only while shown, and every client call runs through {@code runner}, so none of them
- * happens on the FX thread.
+ * {@link ChatState} only while shown. Client calls run through {@code runner}, except posting a photo, which
+ * runs on {@code work} like a chat attachment; none of them happens on the FX thread.
  */
 public final class ProfileWindow {
     private static final int WIDTH = 480;
@@ -46,6 +47,7 @@ public final class ProfileWindow {
     private final String me;
     private final String username;
     private final Consumer<MainView.Work> runner;
+    private final Executor work;
     private final Consumer<String> openDm;
     private final Consumer<String> confirmUnfriend;
     private final BiConsumer<Image, String> preview;
@@ -73,10 +75,10 @@ public final class ProfileWindow {
     private boolean albumRequested;
 
     public ProfileWindow(Window owner, ChatClient client, ChatState state, AvatarImages avatars, MediaCache cache,
-                         String me, String username, Consumer<MainView.Work> runner, Consumer<String> openDm,
+                         String me, String username, Consumer<MainView.Work> runner, Executor work, Consumer<String> openDm,
                          Consumer<String> confirmUnfriend, BiConsumer<Image, String> preview) {
         this.client = client; this.state = state; this.avatars = avatars; this.cache = cache;
-        this.me = me; this.username = username; this.runner = runner;
+        this.me = me; this.username = username; this.runner = runner; this.work = work;
         this.openDm = openDm; this.confirmUnfriend = confirmUnfriend; this.preview = preview;
 
         cover.getStyleClass().add("profile-cover");
@@ -227,10 +229,22 @@ public final class ProfileWindow {
         chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter("Ảnh", "*.png", "*.jpg", "*.jpeg", "*.gif"));
         File file = openDialog.apply(chooser);
         if (file == null || !stage.isShowing()) return;
-        askCaption(file).ifPresent(caption -> runIfShowing(() -> {
-            client.uploadAlbumPhoto(file.toPath(), caption.isEmpty() ? null : caption);
-            client.requestFileList(ConversationIds.album(me));
-        }));
+        askCaption(file).ifPresent(caption -> {
+            if (stage.isShowing()) upload(file, caption.isEmpty() ? null : caption);
+        });
+    }
+
+    /** Off the command thread: a large photo must not hold back the text sends queued there. */
+    private void upload(File file, String caption) {
+        work.execute(() -> {
+            try {
+                client.uploadAlbumPhoto(file.toPath(), caption);
+                client.requestFileList(ConversationIds.album(me));
+            } catch (Exception failure) {
+                // The runner owns the error popup.
+                Platform.runLater(() -> runner.accept(() -> { throw failure; }));
+            }
+        });
     }
 
     /** Shows the picked photo and asks for its caption; empty when cancelled. */

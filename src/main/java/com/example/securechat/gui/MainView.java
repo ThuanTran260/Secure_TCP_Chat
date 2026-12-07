@@ -392,7 +392,7 @@ public final class MainView extends BorderPane {
     void openProfile(String username) {
         if (disposed || username == null) return;
         profileWindows.computeIfAbsent(username.trim().toLowerCase(Locale.ROOT), user -> new ProfileWindow(
-                getScene().getWindow(), client, state, avatars, cache, meKey, user, this::run,
+                getScene().getWindow(), client, state, avatars, cache, meKey, user, this::run, work,
                 peer -> open(ConversationIds.dm(meKey, peer)), this::confirmUnfriend, this::previewPhoto)).show();
     }
 
@@ -422,7 +422,7 @@ public final class MainView extends BorderPane {
         if (dialog.isShowing()) dialog.getDialogPane().getScene().getWindow().requestFocus(); else dialog.show();
     }
 
-    void run(Work action) { commands.execute(() -> { try { action.run(); } catch (Exception failure) { Platform.runLater(() -> { if (!disposed) showError(failure); }); } }); }
+    void run(Work action) { if (disposed) return; commands.execute(() -> { try { action.run(); } catch (Exception failure) { Platform.runLater(() -> { if (!disposed) showError(failure); }); } }); }
     private void showError(Throwable error) {
         while (error.getCause() != null && (error instanceof java.util.concurrent.CompletionException || error instanceof java.util.concurrent.ExecutionException)) error = error.getCause();
         String text = error.getMessage() == null ? "Vui lòng thử lại" : error.getMessage();

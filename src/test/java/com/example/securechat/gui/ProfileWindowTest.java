@@ -3,11 +3,13 @@ package com.example.securechat.gui;
 import com.example.securechat.model.ChatMessage;
 import com.example.securechat.testsupport.ChatPeers;
 import java.awt.image.BufferedImage;
+import java.io.RandomAccessFile;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import javafx.application.Platform;
@@ -270,6 +272,56 @@ class ProfileWindowTest {
         deliver("file_deleted");
 
         assertTrue(profileTexts().contains("Chưa có ảnh nào"), profileTexts().toString());
+    }
+
+    @Test void postingAPhotoDoesNotWaitForTheCommandThread() throws Exception {
+        Path picture = dir.resolve("hue.png");
+        ImageIO.write(new BufferedImage(8, 8, BufferedImage.TYPE_INT_RGB), "png", picture.toFile());
+        openMyProfileChoosing(picture);
+        deliver("file_list_end");
+
+        CountDownLatch release = new CountDownLatch(1);
+        try {
+            // Text sends share this thread, so an upload on it would hold them back.
+            runFx(() -> view.run(release::await));
+            postChosenPhoto();
+
+            an.awaitType("message");
+            assertEquals("hue.png", an.awaitType("file_info").getFileName());
+        } finally { release.countDown(); }
+    }
+
+    @Test void failedPhotoPostShowsTheErrorPopup() throws Exception {
+        Path large = dir.resolve("large.png");
+        try (RandomAccessFile file = new RandomAccessFile(large.toFile(), "rw")) {
+            file.setLength(10L * 1024 * 1024 + 1);
+        }
+        openMyProfileChoosing(large);
+
+        postChosenPhoto();
+
+        waitFor(() -> fx(() -> !showing("Secure Chat").isEmpty()), 8_000);
+        List<String> popup = fx(() -> texts(showing("Secure Chat").get(0)));
+        assertTrue(popup.contains("Ảnh vượt quá 10 MB"), popup.toString());
+    }
+
+    @Test void commandsAfterLogoutAreDropped() {
+        // A photo upload may fail after logout and still report through the command runner.
+        runFx(() -> { view.dispose(); view.run(() -> fail("Must not run after logout")); });
+    }
+
+    private void openMyProfileChoosing(Path picture) throws InterruptedException {
+        runFx(() -> {
+            view.openProfile("an");
+            view.profileWindows.get("an").openDialog = chooser -> picture.toFile();
+        });
+        deliver("profile_info");
+    }
+
+    private void postChosenPhoto() throws InterruptedException {
+        Platform.runLater(() -> button(showing(TITLE).get(0), "Đăng ảnh").fire());
+        waitFor(() -> fx(() -> !showing("Đăng ảnh").isEmpty()), 8_000);
+        runFx(() -> button(showing("Đăng ảnh").get(0), "Đăng ảnh").fire());
     }
 
     private static <T extends Node> T find(Window window, Class<T> type) {
