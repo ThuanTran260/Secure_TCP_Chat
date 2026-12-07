@@ -42,6 +42,11 @@ public final class GroupInfoDialog extends Dialog<Void> {
     private final Button addMembers = new Button("Thêm thành viên");
     private final VBox memberRows = new VBox(8);
     private final FlowPane mediaGrid = new FlowPane(8, 8);
+    /** The media grid with the button that asks for its next page. */
+    private final VBox mediaBox = new VBox(mediaGrid);
+    private final TilePages mediaPages = new TilePages();
+    /** Tiles download as they are built, so none is built before the media tab has been selected. */
+    private boolean mediaOpened;
     private final VBox fileRows = new VBox(10);
     private final StackPane mediaPane = new StackPane();
     private final StackPane filePane = new StackPane();
@@ -68,8 +73,13 @@ public final class GroupInfoDialog extends Dialog<Void> {
         VBox.setVgrow(memberScroll, Priority.ALWAYS);
         Tab members = new Tab("Thành viên", memberPane);
         mediaGrid.setPadding(new Insets(10)); fileRows.setPadding(new Insets(10));
-        mediaPane.getChildren().setAll(scroll(mediaGrid)); filePane.getChildren().setAll(scroll(fileRows));
-        TabPane tabs = new TabPane(members, new Tab("Ảnh/Video", mediaPane), new Tab("File", filePane));
+        mediaBox.setAlignment(Pos.TOP_CENTER);
+        mediaPane.getChildren().setAll(scroll(mediaBox)); filePane.getChildren().setAll(scroll(fileRows));
+        Tab photos = new Tab("Ảnh/Video", mediaPane);
+        photos.selectedProperty().addListener((observable, previous, selected) -> {
+            if (selected && !mediaOpened && shownFiles != null) { mediaOpened = true; renderMedia(); }
+        });
+        TabPane tabs = new TabPane(members, photos, new Tab("File", filePane));
         tabs.setTabClosingPolicy(TabPane.TabClosingPolicy.UNAVAILABLE);
         Button leave = new Button("Rời nhóm"); leave.getStyleClass().addAll("small-button", "danger-button"); leave.setOnAction(event -> leave());
         VBox content = new VBox(12, top, tabs, leave); content.setPadding(new Insets(8)); content.setPrefSize(440, 520);
@@ -79,6 +89,7 @@ public final class GroupInfoDialog extends Dialog<Void> {
             Window window = getDialogPane().getScene().getWindow();
             media = new MediaBubbles(client, cache, work, window, errors);
             shownFiles = null;
+            mediaOpened = photos.isSelected();
             runner.accept(() -> client.requestFileList(groupId));
             refresh();
         });
@@ -195,12 +206,27 @@ public final class GroupInfoDialog extends Dialog<Void> {
     }
 
     private void renderFiles(List<ChatState.SharedFile> files) {
-        mediaGrid.getChildren().clear(); fileRows.getChildren().clear();
+        fileRows.getChildren().clear();
         List<ChatState.SharedFile> visual = media(files), documents = documents(files);
-        mediaPane.getChildren().setAll(visual.isEmpty() ? empty("Chưa có ảnh hoặc video") : scroll(mediaGrid));
+        mediaPane.getChildren().setAll(visual.isEmpty() ? empty("Chưa có ảnh hoặc video") : scroll(mediaBox));
         filePane.getChildren().setAll(documents.isEmpty() ? empty("Chưa có file") : scroll(fileRows));
-        for (ChatState.SharedFile file : visual) mediaGrid.getChildren().add(tile(file, files));
         for (ChatState.SharedFile file : documents) fileRows.getChildren().add(fileRow(file));
+        renderMedia();
+    }
+
+    private void renderMedia() {
+        mediaGrid.getChildren().clear();
+        mediaBox.getChildren().setAll(mediaGrid);
+        if (!mediaOpened) return;
+        List<ChatState.SharedFile> source = shownFiles, visual = media(source);
+        for (ChatState.SharedFile file : visual.subList(0, mediaPages.shown(visual.size())))
+            mediaGrid.getChildren().add(tile(file, source));
+        if (mediaPages.hasMore(visual.size())) {
+            Button more = new Button("Xem thêm"); more.getStyleClass().add("small-button");
+            VBox.setMargin(more, new Insets(0, 0, 10, 0));
+            more.setOnAction(event -> { mediaPages.more(); renderMedia(); });
+            mediaBox.getChildren().add(more);
+        }
     }
 
     private static Node empty(String text) {

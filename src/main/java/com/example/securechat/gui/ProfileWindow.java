@@ -61,6 +61,8 @@ public final class ProfileWindow {
     private final VBox information = new VBox(10);
     private final VBox sharedGroups = new VBox();
     private final VBox photos = new VBox(10);
+    /** Kept for the life of the window, so a new album list or a reopening shows as many photos as before. */
+    private final TilePages pages = new TilePages();
     private final Runnable listener = this::render;
     /** Shows the photo chooser (null result = cancelled); tests replace it, the native dialog cannot be driven. */
     Function<FileChooser, File> openDialog = chooser -> chooser.showOpenDialog(stage);
@@ -298,11 +300,20 @@ public final class ProfileWindow {
             Label empty = new Label("Chưa có ảnh nào"); empty.getStyleClass().add("muted");
             photos.getChildren().add(empty);
         }
+        int left = pages.shown(files.size());
         for (PhotoDays.Day day : PhotoDays.group(files, LocalDate.now(), ZoneId.systemDefault())) {
+            if (left == 0) break;
+            List<ChatState.SharedFile> visible = day.files().subList(0, Math.min(left, day.files().size()));
+            left -= visible.size();
             Label date = new Label(day.label()); date.getStyleClass().add("muted");
             FlowPane grid = new FlowPane(8, 8);
-            for (ChatState.SharedFile file : day.files()) grid.getChildren().add(photo(file, files));
+            for (ChatState.SharedFile file : visible) grid.getChildren().add(photo(file, files));
             photos.getChildren().addAll(date, grid);
+        }
+        if (pages.hasMore(files.size())) {
+            Button more = new Button("Xem thêm"); more.getStyleClass().add("small-button");
+            more.setOnAction(event -> { pages.more(); renderPhotos(files); });
+            photos.getChildren().add(more);
         }
     }
 

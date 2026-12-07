@@ -3,7 +3,10 @@ package com.example.securechat.gui;
 import com.example.securechat.model.ChatMessage;
 import com.example.securechat.testsupport.ChatPeers;
 import java.awt.image.BufferedImage;
+import java.io.IOException;
 import java.io.RandomAccessFile;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -12,6 +15,7 @@ import java.util.Objects;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.stream.Stream;
 import javafx.application.Platform;
 import javafx.event.Event;
 import javafx.scene.Node;
@@ -344,6 +348,70 @@ class ProfileWindowTest {
     @Test void commandsAfterLogoutAreDropped() {
         // A photo upload may fail after logout and still report through the command runner.
         runFx(() -> { view.dispose(); view.run(() -> fail("Must not run after logout")); });
+    }
+
+    @Test void albumPhotosDownloadOnePageAtATime() throws Exception {
+        postAlbum(30);
+        runFx(() -> view.openProfile("binh"));
+        deliver("profile_info");
+        deliverAlbum(30);
+
+        assertDownloads(24);
+        runFx(() -> button(showing(TITLE).get(0), "Xem thêm").fire());
+
+        assertDownloads(30);
+        assertFalse(profileTexts().contains("Xem thêm"), profileTexts().toString());
+
+        // Asking for the list again keeps the photos already asked for on screen.
+        runFx(() -> view.openProfile("binh"));
+        deliver("profile_info");
+        deliverAlbum(30);
+        assertFalse(profileTexts().contains("Xem thêm"), profileTexts().toString());
+        runFx(() -> showing(TITLE).get(0).hide());
+        runFx(() -> view.openProfile("binh"));
+        assertFalse(profileTexts().contains("Xem thêm"), profileTexts().toString());
+        // A file stays open while its picture decodes, and the temporary directory must be deletable.
+        waitFor(() -> fx(() -> thumbnails().size() == 30 && thumbnails().stream().flatMap(tile -> nodes(tile).stream())
+                .filter(ImageView.class::isInstance).allMatch(view -> ((ImageView) view).getImage().getProgress() >= 1)), 8_000);
+    }
+
+    @Test void smallAlbumDownloadsEveryPhotoWithoutAButton() throws Exception {
+        postAlbum(10);
+        runFx(() -> view.openProfile("binh"));
+        deliver("profile_info");
+        deliverAlbum(10);
+
+        assertDownloads(10);
+        assertFalse(profileTexts().contains("Xem thêm"), profileTexts().toString());
+    }
+
+    private void postAlbum(int count) throws Exception {
+        Path picture = dir.resolve("dalat.png");
+        ImageIO.write(new BufferedImage(8, 8, BufferedImage.TYPE_INT_RGB), "png", picture.toFile());
+        for (int i = 0; i < count; i++) {
+            binh.client.uploadAlbumPhoto(picture, null);
+            binh.awaitType("message");
+        }
+    }
+
+    private void deliverAlbum(int count) throws InterruptedException {
+        for (int i = 0; i < count; i++) deliver("file_info");
+        deliver("file_list_end");
+    }
+
+    /** Every requested photo ends up in the media cache, so the files there are the downloads asked for. */
+    private void assertDownloads(int expected) throws Exception {
+        waitFor(() -> cached() >= expected, 8_000);
+        Thread.sleep(500); // time for a download beyond the expected ones to land
+        assertEquals(expected, cached(), "downloaded photos");
+    }
+
+    private long cached() {
+        Path root = dir.resolve("securechat-cache").resolve("an");
+        if (!Files.isDirectory(root)) return 0;
+        try (Stream<Path> files = Files.list(root)) {
+            return files.filter(file -> file.getFileName().toString().endsWith("_dalat.png")).count();
+        } catch (IOException e) { throw new UncheckedIOException(e); }
     }
 
     private void openMyProfileChoosing(Path picture) throws InterruptedException {
