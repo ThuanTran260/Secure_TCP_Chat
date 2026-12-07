@@ -49,8 +49,6 @@ public final class GroupInfoDialog extends Dialog<Void> {
     private final TilePages mediaPages = new TilePages();
     /** The tiles of {@code shownFiles} by file id, so "Xem thêm" does not decode the shown photos again. */
     private final Map<String, Node> mediaTiles = new HashMap<>();
-    /** A failed tile has left {@code mediaTiles}, so the next refresh builds it again. */
-    private boolean retryTiles;
     /** Tiles download as they are built, so none is built before the media tab has been selected. */
     private boolean mediaOpened;
     private final VBox fileRows = new VBox(10);
@@ -157,7 +155,6 @@ public final class GroupInfoDialog extends Dialog<Void> {
         memberRows.getChildren().setAll(rows);
         List<ChatState.SharedFile> files = state.sharedFiles(groupId);
         if (files != shownFiles && media != null) { shownFiles = files; renderFiles(files); }
-        else if (retryTiles) renderMedia();
     }
 
     private Node memberRow(String member, boolean owner, boolean iOwn) {
@@ -234,7 +231,6 @@ public final class GroupInfoDialog extends Dialog<Void> {
     }
 
     private void renderMedia() {
-        retryTiles = false;
         mediaGrid.getChildren().clear();
         mediaBox.getChildren().setAll(mediaGrid);
         if (!mediaOpened) return;
@@ -273,7 +269,8 @@ public final class GroupInfoDialog extends Dialog<Void> {
         }
         Runnable failed = () -> {
             label.setText("⚠"); tile.getChildren().setAll(label); tile.setCursor(Cursor.DEFAULT); tile.setOnMouseClicked(null);
-            if (mediaTiles.remove(file.fileId(), tile)) retryTiles = true;
+            // Forgotten, so "Xem thêm" or a reopening asks again; a state change alone does not redraw the grid.
+            mediaTiles.remove(file.fileId(), tile);
         };
         try {
             // Off the FX thread: the cache downloads on its own pool and answers when the file is complete.

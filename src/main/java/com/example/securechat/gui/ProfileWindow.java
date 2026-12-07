@@ -67,8 +67,6 @@ public final class ProfileWindow {
     private final TilePages pages = new TilePages();
     /** The posts of {@code shownPhotos} by file id, so "Xem thêm" does not decode the shown photos again. */
     private final Map<String, Node> tiles = new HashMap<>();
-    /** A failed photo has left {@code tiles}, so the next render builds it again. */
-    private boolean retryPhotos;
     /** Registered on the state and the avatar cache only while the window is shown. */
     private final Runnable listener = this::render;
     /** Shows the photo chooser (null result = cancelled); tests replace it, the native dialog cannot be driven. */
@@ -152,7 +150,6 @@ public final class ProfileWindow {
         if (!model.equals(shownModel)) { shownModel = model; renderModel(model); }
         List<ChatState.SharedFile> files = model.showDetails() ? state.sharedFiles(ConversationIds.album(username)) : null;
         if (!Objects.equals(files, shownPhotos)) { shownPhotos = files; tiles.clear(); renderPhotos(files); }
-        else if (retryPhotos) renderPhotos(shownPhotos);
     }
 
     private void renderAvatar(String displayName, String fileId) {
@@ -301,7 +298,6 @@ public final class ProfileWindow {
 
     /** Null means the photos are not mine to see. */
     private void renderPhotos(List<ChatState.SharedFile> files) {
-        retryPhotos = false;
         photos.getChildren().clear();
         if (files == null) return;
         photos.getChildren().add(heading("Hình ảnh"));
@@ -333,7 +329,8 @@ public final class ProfileWindow {
         VBox post = new VBox(4, tile);
         Runnable failed = () -> {
             placeholder.setText("⚠"); tile.getChildren().setAll(placeholder); tile.setCursor(Cursor.DEFAULT); tile.setOnMouseClicked(null);
-            if (tiles.remove(file.fileId(), post)) retryPhotos = true;
+            // Forgotten, so "Xem thêm" or a reopening asks again; a state change alone does not redraw the photos.
+            tiles.remove(file.fileId(), post);
         };
         load(file.fileId(), file.fileName(), uri -> {
             if (source != shownPhotos) return; // The timeline was rebuilt meanwhile.

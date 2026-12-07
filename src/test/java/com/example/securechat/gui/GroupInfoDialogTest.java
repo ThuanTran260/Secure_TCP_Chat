@@ -170,7 +170,7 @@ class GroupInfoDialogTest {
         return lines;
     }
 
-    @Test @Timeout(45) void failedTilesAreRequestedAgain(@TempDir Path dir) throws Exception {
+    @Test @Timeout(45) void failedTilesAreRetriedOnlyOnRequest(@TempDir Path dir) throws Exception {
         try { Platform.startup(() -> {}); } catch (IllegalStateException alreadyStarted) { }
         MediaCache cache = new MediaCache(dir.resolve("cache"));
         List<ChatMessage> listed = cachedPhotos(cache, GROUP, 30);
@@ -197,26 +197,37 @@ class GroupInfoDialogTest {
         });
         try {
             waitFor(() -> fx(() -> settled(tiles(dialog), 22, 2)), 8_000);
-            List<Node> loaded = fx(() -> tiles(dialog).stream().filter(GroupInfoDialogTest::decoded).toList());
+            List<Node> first = fx(() -> tiles(dialog));
+            List<Node> loaded = fx(() -> first.stream().filter(GroupInfoDialogTest::decoded).toList());
 
             Files.write(missing, picture);
+            runFx(() -> {
+                state.apply(ChatMessage.groupInfo(GROUP, "Đổi tên", List.of("an", "binh"), "an"));
+                assertEquals(first, tiles(dialog), "A state change rebuilds nothing");
+                assertEquals(24, requested.size(), "nothing is asked for again");
+            });
+
             runFx(() -> more(dialog).orElseThrow().fire());
             waitFor(() -> fx(() -> settled(tiles(dialog), 29, 1)), 8_000); // the corrupt one fails once more
+            assertTrue(fx(() -> tiles(dialog)).containsAll(loaded), "Loaded tiles are kept");
 
             Files.write(corrupt, picture);
-            runFx(() -> state.apply(ChatMessage.groupInfo(GROUP, "Đổi tên", List.of("an", "binh"), "an")));
+            runFx(() -> {
+                state.apply(ChatMessage.groupInfo(GROUP, "Đổi lần nữa", List.of("an", "binh"), "an"));
+                assertRequests(listed, requested, 2, 2);
+                dialog.hide();
+                dialog.show();
+            });
             waitFor(() -> fx(() -> settled(tiles(dialog), 30, 0)), 8_000);
-
-            assertTrue(fx(() -> tiles(dialog)).containsAll(loaded), "Loaded tiles are kept");
-            runFx(() -> assertRequests(listed, requested));
+            runFx(() -> assertEquals(3, Collections.frequency(requested, listed.get(13).getFileId())));
         } finally { runFx(dialog::close); }
         TestFiles.deleteWhenReleased(dir.resolve("cache")); // the tiles may still be decoding
     }
 
-    /** Photo 12 was asked for twice, photo 13 three times and every other one once. */
-    static void assertRequests(List<ChatMessage> listed, List<String> requested) {
+    /** How often the missing photo (12) and the corrupt one (13) were asked for; every other one once. */
+    static void assertRequests(List<ChatMessage> listed, List<String> requested, int missing, int corrupt) {
         for (int i = 0; i < 30; i++) {
-            int expected = i == 12 ? 2 : i == 13 ? 3 : 1;
+            int expected = i == 12 ? missing : i == 13 ? corrupt : 1;
             assertEquals(expected, Collections.frequency(requested, listed.get(i).getFileId()), "requests for photo " + i);
         }
     }
