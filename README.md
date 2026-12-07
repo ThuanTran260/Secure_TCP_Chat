@@ -228,7 +228,7 @@ Phân công agent và các quyết định tích hợp nằm tại [`docs/agent-
 - Sau đó DM không gửi được nữa (server trả `NOT_FRIENDS`). Lịch sử DM vẫn nằm trên server và hiện lại khi hai người kết bạn lần nữa. Nhóm không thay đổi; hai bên đều có thể gửi lời mời mới.
 - Hủy kết bạn không hủy lời mời đang chờ.
 
-**Hồ sơ** (**Hồ sơ của tôi**)
+**Hồ sơ** (**Thông tin tài khoản** của mình, rồi **Chỉnh sửa**)
 
 - **Tên hiển thị** (`Tên hiển thị`): 1–30 ký tự Unicode (đếm theo code point, một emoji là một ký tự) sau khi bỏ khoảng trắng đầu/cuối, không chứa ký tự điều khiển. Mặc định là username. Giá trị sai bị server từ chối với `INVALID_PROFILE`.
 - **Đổi ảnh đại diện**: GUI cắt và thu ảnh thành PNG 128×128, tối đa 256 KB, rồi gửi qua kênh truyền file TLS sẵn có vào hội thoại `avatar:<username>`. Server kiểm tra khi nhận xong: phải là PNG (đúng chữ ký 8 byte) và IHDR khai báo rộng/cao tối đa 128, nếu không trả `FILE_INVALID` và xóa file. Sau đó client gửi `profile_update`. Chưa có ảnh thì vẫn hiện chữ cái đại diện.
