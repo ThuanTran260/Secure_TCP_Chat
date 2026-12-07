@@ -88,6 +88,15 @@ public final class FileStore {
         return true;
     }
 
+    /** Removes every completed file of one conversation, each as {@link #delete} does; returns how many. */
+    public synchronized int deleteConversation(String conversationId) throws IOException {
+        int deleted = 0;
+        for (StoredFile file : list(conversationId, Integer.MAX_VALUE)) {
+            if (delete(file.meta().fileId())) deleted++;
+        }
+        return deleted;
+    }
+
     public InputStream open(String fileId) throws IOException { return Files.newInputStream(path(fileId, ".bin")); }
 
     private Path path(String id, String suffix) {

@@ -20,8 +20,8 @@ import java.util.function.Predicate;
  * <p>Every change runs under one dedicated lock, from validation to the last delivery, so all members see
  * changes in the same order. The lock is never the {@link GroupStore} monitor: {@code ChatServer.publish}
  * takes the history lock and then reads the store, so holding the store monitor while publishing would
- * deadlock. Lock order is this lock, then history, then groups, and this lock, then the friends monitor;
- * never acquire this lock while holding the friends, history or groups monitor.
+ * deadlock. Lock order is this lock, then history, then groups, and this lock, then the friends monitor,
+ * and this lock, then the file store's monitor (the file store takes no other lock); never acquire this lock while holding the friends, history or groups monitor.
  */
 final class GroupCommands {
 
@@ -162,6 +162,7 @@ final class GroupCommands {
                 return storeFailure(e);
             }
             if (updated.isEmpty()) {
+                deleteFiles(group.id());
                 // The group is gone; the leaver learns that from an empty member list.
                 server.sendToUser(actor, ChatMessage.groupInfo(group.id(), group.name(), List.of(), null));
                 return null;
@@ -241,6 +242,15 @@ final class GroupCommands {
     /** The removed or leaving user is no longer a member, so {@code deliver} would skip them. */
     private void sendInfoTo(String username, GroupStore.Group group) {
         server.sendToUser(username, ChatMessage.groupInfo(group.id(), group.name(), group.members(), group.owner()));
+    }
+
+    /** Nobody can reach a deleted group's files again. The group is already gone, so a failure is only logged. */
+    private void deleteFiles(String groupId) {
+        try {
+            server.files().deleteConversation(groupId);
+        } catch (IOException e) {
+            LOG.warning("Group files not removed: " + e.getClass().getSimpleName());
+        }
     }
 
     /** The change is already stored, so a failed notice is only logged. */

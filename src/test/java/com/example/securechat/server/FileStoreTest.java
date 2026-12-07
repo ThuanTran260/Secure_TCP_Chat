@@ -121,6 +121,18 @@ class FileStoreTest {
         assertFalse(store.delete(pending.metadata().fileId()), "An unfinished upload is not a stored file");
         pending.abort();
     }
+    @Test void deleteConversationRemovesOnlyItsFiles() throws Exception {
+        FileStore store = new FileStore(dir);
+        var first = store(store, "dm:an:binh", "first", 1_000);
+        var second = store(store, "dm:an:binh", "second", 2_000);
+        var other = store(store, "dm:an:chi", "other", 3_000);
+        assertEquals(2, store.deleteConversation("dm:an:binh"));
+        assertTrue(store.meta(first.fileId()).isEmpty());
+        assertTrue(store.meta(second.fileId()).isEmpty());
+        assertEquals(other, store.meta(other.fileId()).orElseThrow());
+        try (var files = Files.list(dir)) { assertEquals(2, files.count()); }
+        assertEquals(0, store.deleteConversation("dm:an:binh"));
+    }
     @Test void fileNameSanitized() throws Exception {
         var upload = new FileStore(dir).begin(meta(1, "..\\..\\evil.txt"));
         upload.write(0, new byte[]{1});
