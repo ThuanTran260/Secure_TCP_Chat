@@ -48,8 +48,11 @@ public final class FileTransfers {
         }, new ThreadPoolExecutor.AbortPolicy());
     }
 
-    public synchronized void onStart(ClientSession session, ChatMessage message) {
-        if (stopped || server.registry().sessionOf(session.username()).filter(s -> s.id() == session.id()).isEmpty()) return;
+    /**
+     * Never take the friends or groups monitor (access checks, sends) while holding this object's monitor:
+     * a thread holding one of those may drop a slow client, which ends in {@link #sessionClosed}.
+     */
+    public void onStart(ClientSession session, ChatMessage message) {
         String to = message.getTo() == null ? ConversationIds.LOBBY : message.getTo();
         if (uploads.containsKey(session.id())) { error(session, "FILE_INVALID", message, to); return; }
         boolean avatar = ConversationIds.isAvatar(to);
@@ -81,10 +84,17 @@ public final class FileTransfers {
         announced.setHistory(true);
         if (!Protocol.fitsLine(JsonCodec.encode(announced))) { error(session, "FILE_INVALID", message, to); return; }
         try {
-            FileStore.Upload upload = server.files().begin(meta);
-            FileStore.Upload previous = uploads.putIfAbsent(session.id(), upload);
-            if (previous != null) { upload.abort(); error(session, "FILE_INVALID", message, to); }
-        } catch (IllegalArgumentException | IOException e) { error(session, "FILE_INVALID", message, to); }
+            synchronized (this) {
+                // Checked together with the insert, so sessionClosed cannot run in between and leak the upload.
+                if (stopped || server.registry().sessionOf(session.username()).filter(s -> s.id() == session.id()).isEmpty()) return;
+                FileStore.Upload upload = server.files().begin(meta);
+                if (uploads.putIfAbsent(session.id(), upload) == null) return;
+                upload.abort();
+            }
+        } catch (IllegalArgumentException | IOException e) {
+            // Reported below, like a duplicate start.
+        }
+        error(session, "FILE_INVALID", message, to);
     }
 
     public void onChunk(ClientSession session, ChatMessage message) {
