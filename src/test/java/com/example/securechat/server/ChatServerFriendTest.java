@@ -231,6 +231,82 @@ class ChatServerFriendTest extends ServerFeatureTestSupport {
         assertTrue(server.friends().areFriends(userA, userB));
     }
 
+    @Test void removeFriendNotifiesBoth() throws Exception {
+        RawTlsClient an = loginReady("an"), binh = loginReady("binh");
+        befriend(an, "an", binh, "binh");
+        // The username is normalised the same way as in friend_request.
+        an.send(ChatMessage.friendRemove(" BINH "));
+        ChatMessage toRemover = await(an, m -> "friend".equals(m.getType()));
+        assertEquals("binh", toRemover.getUsername());
+        assertEquals("none", toRemover.getRelation());
+        ChatMessage toRemoved = await(binh, m -> "friend".equals(m.getType()));
+        assertEquals("an", toRemoved.getUsername());
+        assertEquals("none", toRemoved.getRelation());
+        assertFalse(server.friends().areFriends("an", "binh"));
+    }
+
+    @Test void dmAfterUnfriendRejected() throws Exception {
+        RawTlsClient an = loginReady("an"), binh = loginReady("binh");
+        befriend(an, "an", binh, "binh");
+        an.send(ChatMessage.messageTo("dm:an:binh", "trước khi hủy"));
+        message(binh, "trước khi hủy");
+        an.send(ChatMessage.friendRemove("binh"));
+        await(binh, m -> "friend".equals(m.getType()) && "none".equals(m.getRelation()));
+
+        // The removed side may still have the conversation open and send into it.
+        binh.send(ChatMessage.messageTo("dm:an:binh", "sau khi hủy"));
+        assertEquals("dm:an:binh", error(binh, "NOT_FRIENDS").getTo());
+        assertNoMessage(an, m -> "message".equals(m.getType()) && "sau khi hủy".equals(m.getContent()));
+        // Nothing was stored either: the history replay holds only the earlier message.
+        an.send(ChatMessage.historyRequest("dm:an:binh"));
+        List<String> history = new ArrayList<>();
+        ChatMessage next;
+        do {
+            next = await(an, m -> "message".equals(m.getType()) || "history_end".equals(m.getType()));
+            if ("message".equals(next.getType()) && Boolean.TRUE.equals(next.getHistory())) history.add(next.getContent());
+        } while (!"history_end".equals(next.getType()));
+        assertEquals(List.of("trước khi hủy"), history);
+    }
+
+    @Test void removeNonFriendRejected() throws Exception {
+        RawTlsClient an = loginReady("an"), binh = loginReady("binh");
+        an.send(ChatMessage.friendRemove("binh"));
+        error(an, "NOT_FRIENDS");
+        // A pending request is left alone.
+        an.send(ChatMessage.friendRequest("binh"));
+        await(binh, m -> "friend".equals(m.getType()));
+        an.send(ChatMessage.friendRemove("binh"));
+        error(an, "NOT_FRIENDS");
+        assertEquals(FriendStore.Relation.OUTGOING, server.friends().relation("an", "binh"));
+        assertNoMessage(binh, m -> "friend".equals(m.getType()));
+    }
+
+    @Test void removeUnknownUserRejected() throws Exception {
+        RawTlsClient an = loginReady("an");
+        an.send(ChatMessage.friendRemove("ghost"));
+        error(an, "USER_NOT_FOUND");
+        an.send(ChatMessage.friendRemove(null));
+        error(an, "USER_NOT_FOUND");
+    }
+
+    @Test void removeSelfRejected() throws Exception {
+        RawTlsClient an = loginReady("an");
+        an.send(ChatMessage.friendRemove("an"));
+        error(an, "INVALID_QUERY");
+    }
+
+    @Test void canRequestAgainAfterUnfriend() throws Exception {
+        RawTlsClient an = loginReady("an"), binh = loginReady("binh");
+        befriend(an, "an", binh, "binh");
+        an.send(ChatMessage.friendRemove("binh"));
+        await(an, m -> "friend".equals(m.getType()) && "none".equals(m.getRelation()));
+        await(binh, m -> "friend".equals(m.getType()) && "none".equals(m.getRelation()));
+        // The removed side asks this time.
+        befriend(binh, "binh", an, "an");
+        an.send(ChatMessage.messageTo("dm:an:binh", "bạn lại rồi"));
+        message(binh, "bạn lại rồi");
+    }
+
     @Test void dmToNonFriendRejected() throws Exception {
         RawTlsClient an = loginReady("an"), binh = loginReady("binh");
         an.send(ChatMessage.messageTo("dm:an:binh", "xin chào"));

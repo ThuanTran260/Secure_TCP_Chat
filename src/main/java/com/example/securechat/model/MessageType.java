@@ -28,6 +28,7 @@ public enum MessageType {
     SEARCH_END("search_end"),
     FRIEND_REQUEST("friend_request"),
     FRIEND_RESPONSE("friend_response"),
+    FRIEND_REMOVE("friend_remove"),
     FRIEND("friend"),
     FRIEND_LIST_END("friend_list_end"),
     PROFILE_UPDATE("profile_update"),

@@ -353,6 +353,8 @@ final class ClientHandler implements Runnable {
                 return handleFriendRequest(session, message);
             case FRIEND_RESPONSE:
                 return handleFriendResponse(session, message);
+            case FRIEND_REMOVE:
+                return handleFriendRemove(session, message);
             case PROFILE_UPDATE:
                 return handleProfileUpdate(session, message);
             case FILE_START:
@@ -470,6 +472,20 @@ final class ClientHandler implements Runnable {
             } else {
                 server.sendToUser(requester, server.friendLine(me, FriendStore.Relation.NONE));
             }
+        }
+        return null;
+    }
+
+    /** Ends a friendship and tells both sides; groups and stored direct history are not touched. */
+    private String handleFriendRemove(ClientSession session, ChatMessage message) throws IOException {
+        String me = session.username();
+        String target = UserStore.normalize(message.getTo());
+        if (!server.users().exists(target)) return reply(session, "USER_NOT_FOUND");
+        if (target.equals(me)) return reply(session, "INVALID_QUERY");
+        synchronized (server.friends()) {
+            if (!server.friends().unfriend(me, target)) return reply(session, "NOT_FRIENDS");
+            server.sendToUser(me, server.friendLine(target, FriendStore.Relation.NONE));
+            server.sendToUser(target, server.friendLine(me, FriendStore.Relation.NONE));
         }
         return null;
     }

@@ -309,6 +309,13 @@ public final class ChatMessage {
         return m;
     }
 
+    /** Client-to-server request to end a friendship; the other user travels in {@code to}. */
+    public static ChatMessage friendRemove(String username) {
+        ChatMessage m = new ChatMessage(MessageType.FRIEND_REMOVE);
+        m.to = username;
+        return m;
+    }
+
     /** One friend-list line; {@code relation} is one of none, outgoing, incoming, friends. */
     public static ChatMessage friend(String username, String displayName, String avatarFileId, String relation) {
         ChatMessage m = new ChatMessage(MessageType.FRIEND);

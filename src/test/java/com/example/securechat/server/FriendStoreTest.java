@@ -1,5 +1,7 @@
 package com.example.securechat.server;
 
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -92,6 +94,46 @@ class FriendStoreTest {
     @Test void makeFriendsRejectsSelf() throws Exception {
         FriendStore store = new FriendStore(dir.resolve("friends.json"));
         assertThrows(IllegalArgumentException.class, () -> store.makeFriends("an", "an"));
+    }
+
+    @Test void unfriendRemovesBothDirections() throws Exception {
+        FriendStore store = new FriendStore(dir.resolve("friends.json"));
+        store.makeFriends("an", "binh");
+        store.makeFriends("an", "chi");
+        assertTrue(store.unfriend("binh", "an"));
+        assertEquals(NONE, store.relation("an", "binh"));
+        assertEquals(NONE, store.relation("binh", "an"));
+        assertEquals(Map.of("chi", FRIENDS), store.relationsOf("an"));
+    }
+
+    @Test void unfriendPersistsAcrossReload() throws Exception {
+        Path file = dir.resolve("friends.json");
+        FriendStore store = new FriendStore(file);
+        store.makeFriends("an", "binh");
+        assertTrue(store.unfriend("an", "binh"));
+        assertFalse(new FriendStore(file).areFriends("an", "binh"));
+    }
+
+    @Test void unfriendNonFriendsReturnsFalse() throws Exception {
+        FriendStore store = new FriendStore(dir.resolve("friends.json"));
+        assertFalse(store.unfriend("an", "binh"));
+        // A pending request is not a friendship, so it must survive.
+        store.request("an", "binh");
+        assertFalse(store.unfriend("an", "binh"));
+        assertFalse(store.unfriend("binh", "an"));
+        assertEquals(OUTGOING, store.relation("an", "binh"));
+    }
+
+    @Test void unfriendRollsBackOnWriteFailure() throws Exception {
+        Path file = dir.resolve("friends.json");
+        FriendStore store = new FriendStore(file);
+        store.makeFriends("an", "binh");
+        // A non-empty directory in place of the data file makes the atomic replace fail.
+        Files.delete(file);
+        Files.createDirectory(file);
+        Files.createFile(file.resolve("blocker"));
+        assertThrows(IOException.class, () -> store.unfriend("an", "binh"));
+        assertTrue(store.areFriends("an", "binh"));
     }
 
     @Test void concurrentCrossRequestsEndAsOneFriendship() throws Exception {

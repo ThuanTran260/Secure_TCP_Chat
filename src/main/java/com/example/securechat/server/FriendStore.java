@@ -14,7 +14,7 @@ import java.util.Set;
  * Persists friendships and pending friend requests as one atomically replaced JSON document.
  *
  * <p>Callers may {@code synchronized (store)} on the store instance to make a mutation and the notifications
- * derived from it atomic (see {@code ClientHandler}: friend requests, responses, profile updates and the
+ * derived from it atomic (see {@code ClientHandler}: friend requests, responses, removals, profile updates and the
  * login snapshot all rely on it). That is a contract, so every method of this class must keep using
  * {@code this} as its monitor; switching to a private lock would silently break those guarantees.
  */
@@ -98,6 +98,17 @@ public final class FriendStore {
         requests.remove(new Request(a, b));
         requests.remove(new Request(b, a));
         friendships.add(pair);
+        persistOrRollback(previousFriendships, previousRequests);
+        return true;
+    }
+
+    /** Ends a friendship; returns false when they were not friends. Pending requests are left alone. */
+    public synchronized boolean unfriend(String a, String b) throws IOException {
+        Friendship pair = Friendship.of(a, b);
+        if (!friendships.contains(pair)) return false;
+        Set<Friendship> previousFriendships = new LinkedHashSet<>(friendships);
+        Set<Request> previousRequests = new LinkedHashSet<>(requests);
+        friendships.remove(pair);
         persistOrRollback(previousFriendships, previousRequests);
         return true;
     }

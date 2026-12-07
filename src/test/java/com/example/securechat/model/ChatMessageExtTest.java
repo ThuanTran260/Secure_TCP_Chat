@@ -95,6 +95,13 @@ class ChatMessageExtTest {
         assertEquals("friend_list_end", JsonCodec.decode(JsonCodec.encode(ChatMessage.friendListEnd())).getType());
     }
 
+    @Test void friendRemoveRoundTrip() throws Exception {
+        ChatMessage remove = JsonCodec.decode(JsonCodec.encode(ChatMessage.friendRemove("binh")));
+        assertEquals("friend_remove", remove.getType());
+        assertEquals(MessageType.FRIEND_REMOVE, remove.messageType().orElseThrow());
+        assertEquals("binh", remove.getTo());
+    }
+
     @Test void profileMessagesRoundTrip() throws Exception {
         ChatMessage upd = JsonCodec.decode(JsonCodec.encode(ChatMessage.profileUpdate("Bình", "file-2")));
         assertEquals("profile_update", upd.getType());
