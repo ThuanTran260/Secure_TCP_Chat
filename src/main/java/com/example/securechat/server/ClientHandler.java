@@ -365,6 +365,8 @@ final class ClientHandler implements Runnable {
                 server.fileTransfers().onEnd(session, message); return null;
             case FILE_GET:
                 server.fileTransfers().onGet(session, message); return null;
+            case FILE_DELETE:
+                server.fileTransfers().onDelete(session, message); return null;
             case LOGIN:
             case REGISTER:
                 message.setPassword(null);
@@ -543,16 +545,22 @@ final class ClientHandler implements Runnable {
         return sendChecked(session, ChatMessage.historyEnd(to)) ? null : ChatServer.REASON_SEND_QUEUE_FULL;
     }
 
-    /** Lists the completed files of a group or DM the user can read; the lobby has no shared-file list. */
+    /** Lists the completed files of a group, DM or album the user can read; the lobby has no shared-file list. */
     private String handleFileList(ClientSession session, ChatMessage message) throws IOException {
         String to = message.getTo();
-        String error = ConversationIds.isLobby(to) ? "UNKNOWN_CONVERSATION"
-                : server.conversationError(session.username(), to);
+        String error;
+        if (ConversationIds.isAlbum(to)) {
+            // An album is not a chat conversation, so conversationError does not know it.
+            error = server.canAccess(session.username(), to) ? null : "NOT_FRIENDS";
+        } else {
+            error = ConversationIds.isLobby(to) ? "UNKNOWN_CONVERSATION"
+                    : server.conversationError(session.username(), to);
+        }
         if (error != null) return reply(session, error, null, to);
         for (FileStore.StoredFile file : server.files().list(to, FILE_LIST_LIMIT)) {
             FileStore.FileMeta meta = file.meta();
             String line = JsonCodec.encode(ChatMessage.fileInfo(to, meta.fileId(), meta.fileName(), meta.mime(),
-                    meta.size(), meta.kind(), meta.uploader(), file.uploadedAt()));
+                    meta.size(), meta.kind(), meta.uploader(), file.uploadedAt(), meta.caption()));
             // Up to 200 lines: bulk enqueue keeps room for ordinary messages, like history replies.
             if (!session.enqueueBulk(line, Duration.ofSeconds(30))) return ChatServer.REASON_SEND_QUEUE_FULL;
         }

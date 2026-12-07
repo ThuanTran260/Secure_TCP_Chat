@@ -53,6 +53,17 @@ class ConversationIdsTest {
         assertThrows(IllegalArgumentException.class, () -> ConversationIds.avatarOwner("avatar:../an"));
     }
 
+    @Test void albumIds() {
+        assertEquals("album:an", ConversationIds.album(" An "));
+        assertTrue(ConversationIds.isAlbum("album:an"));
+        assertFalse(ConversationIds.isAlbum("album:"));
+        assertFalse(ConversationIds.isAlbum("album:AN"));
+        assertFalse(ConversationIds.isAlbum(null));
+        assertEquals("an", ConversationIds.albumOwner("album:an"));
+        assertThrows(IllegalArgumentException.class, () -> ConversationIds.album(""));
+        assertThrows(IllegalArgumentException.class, () -> ConversationIds.albumOwner("avatar:an"));
+    }
+
     @Test void avatarIdRejectsInvalidUsername() {
         assertThrows(IllegalArgumentException.class, () -> ConversationIds.avatar(null));
         assertThrows(IllegalArgumentException.class, () -> ConversationIds.avatar("  "));

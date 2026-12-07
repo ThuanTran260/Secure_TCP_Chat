@@ -12,7 +12,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class FileStoreTest {
     @TempDir Path dir;
     private FileStore.FileMeta meta(long size, String name) {
-        return new FileStore.FileMeta(UUID.randomUUID().toString(), "dm:an:binh", "an", name, "application/octet-stream", size, "file");
+        return new FileStore.FileMeta(UUID.randomUUID().toString(), "dm:an:binh", "an", name, "application/octet-stream", size, "file", null);
     }
     @Test void uploadCompletesOnlyWithExactSizeAndSurvivesReload() throws Exception {
         FileStore store = new FileStore(dir);
@@ -47,13 +47,13 @@ class FileStoreTest {
     }
     @Test void invalidFileIdRejected() throws Exception {
         FileStore store = new FileStore(dir);
-        assertThrows(IllegalArgumentException.class, () -> store.begin(new FileStore.FileMeta("../../oops", "lobby", "an", "x", "x", 1, "file")));
+        assertThrows(IllegalArgumentException.class, () -> store.begin(new FileStore.FileMeta("../../oops", "lobby", "an", "x", "x", 1, "file", null)));
         assertThrows(IllegalArgumentException.class, () -> store.begin(meta(Protocol.MAX_FILE_BYTES + 1L, "x")));
         assertThrows(IllegalArgumentException.class, () -> store.open("../../oops"));
     }
     private FileStore.FileMeta store(FileStore store, String conversation, String name, long modified) throws Exception {
         var meta = new FileStore.FileMeta(UUID.randomUUID().toString(), conversation, "an", name,
-                "application/octet-stream", 1, "file");
+                "application/octet-stream", 1, "file", null);
         var upload = store.begin(meta);
         upload.write(0, new byte[]{1});
         upload.complete();
@@ -82,6 +82,43 @@ class FileStoreTest {
         Files.delete(dir.resolve(orphan.fileId() + ".bin"));
         Files.writeString(dir.resolve(UUID.randomUUID() + ".json"), "{not json");
         assertEquals(java.util.List.of(done), store.list("dm:an:binh", 10).stream().map(FileStore.StoredFile::meta).toList());
+        pending.abort();
+    }
+    @Test void captionPersists() throws Exception {
+        FileStore store = new FileStore(dir);
+        var meta = new FileStore.FileMeta(UUID.randomUUID().toString(), "album:an", "an", "a.png", "image/png", 1,
+                "image", "Đà Lạt");
+        var upload = store.begin(meta);
+        upload.write(0, new byte[]{1});
+        assertEquals("Đà Lạt", upload.complete().caption());
+        assertEquals("Đà Lạt", new FileStore(dir).meta(meta.fileId()).orElseThrow().caption());
+    }
+    @Test void oldMetaWithoutCaptionLoads() throws Exception {
+        String id = UUID.randomUUID().toString();
+        Files.write(dir.resolve(id + ".bin"), new byte[]{1});
+        Files.writeString(dir.resolve(id + ".json"), "{\"fileId\":\"" + id + "\",\"conversationId\":\"lobby\","
+                + "\"uploader\":\"an\",\"fileName\":\"x.bin\",\"mime\":\"application/octet-stream\","
+                + "\"size\":1,\"kind\":\"file\"}");
+        var loaded = new FileStore(dir).meta(id).orElseThrow();
+        assertEquals("x.bin", loaded.fileName());
+        assertNull(loaded.caption());
+    }
+    @Test void deleteRemovesFileAndMeta() throws Exception {
+        FileStore store = new FileStore(dir);
+        var meta = store(store, "album:an", "a", 1_000);
+        assertTrue(store.delete(meta.fileId()));
+        assertTrue(store.meta(meta.fileId()).isEmpty());
+        assertTrue(store.list("album:an", 10).isEmpty());
+        assertThrows(java.io.IOException.class, () -> store.open(meta.fileId()));
+        try (var files = Files.list(dir)) { assertEquals(0, files.count()); }
+    }
+    @Test void deleteUnknownReturnsFalse() throws Exception {
+        FileStore store = new FileStore(dir);
+        var pending = store.begin(meta(5, "pending.bin"));
+        assertFalse(store.delete(UUID.randomUUID().toString()));
+        assertFalse(store.delete("../../oops"));
+        assertFalse(store.delete(null));
+        assertFalse(store.delete(pending.metadata().fileId()), "An unfinished upload is not a stored file");
         pending.abort();
     }
     @Test void fileNameSanitized() throws Exception {

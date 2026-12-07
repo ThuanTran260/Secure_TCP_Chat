@@ -40,7 +40,9 @@ public enum MessageType {
     GROUP_NOTICE("group_notice"),
     FILE_LIST_REQUEST("file_list_request"),
     FILE_INFO("file_info"),
-    FILE_LIST_END("file_list_end");
+    FILE_LIST_END("file_list_end"),
+    FILE_DELETE("file_delete"),
+    FILE_DELETED("file_deleted");
 
     private final String value;
 

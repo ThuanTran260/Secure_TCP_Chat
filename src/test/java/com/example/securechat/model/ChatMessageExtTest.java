@@ -187,6 +187,33 @@ class ChatMessageExtTest {
         assertEquals("group:g1", end.getTo());
     }
 
+    @Test void captionAndDeleteRoundTrip() throws Exception {
+        ChatMessage start = ChatMessage.fileStart("file-1", "album:an", "a.png", "image/png", 12L, "image", "Đà Lạt");
+        ChatMessage info = ChatMessage.fileInfo("album:an", "file-1", "a.png", "image/png", 12L, "image", "an", 1L,
+                "Đà Lạt");
+        for (ChatMessage sent : List.of(start, info)) {
+            ChatMessage back = JsonCodec.decode(JsonCodec.encode(sent));
+            assertEquals(sent.getType(), back.getType());
+            assertEquals("file-1", back.getFileId());
+            assertEquals("Đà Lạt", back.getCaption());
+            assertEquals("Đà Lạt", back.copy().getCaption());
+        }
+        assertEquals("file_start", start.getType());
+        assertEquals("file_info", info.getType());
+
+        ChatMessage delete = JsonCodec.decode(JsonCodec.encode(ChatMessage.fileDelete("file-1")));
+        assertEquals("file_delete", delete.getType());
+        assertEquals(MessageType.FILE_DELETE, delete.messageType().orElseThrow());
+        assertEquals("file-1", delete.getFileId());
+        assertNull(delete.getCaption());
+
+        ChatMessage deleted = JsonCodec.decode(JsonCodec.encode(ChatMessage.fileDeleted("file-1")));
+        assertEquals("file_deleted", deleted.getType());
+        assertEquals(MessageType.FILE_DELETED, deleted.messageType().orElseThrow());
+        assertEquals("file-1", deleted.getFileId());
+        assertFalse(JsonCodec.encode(ChatMessage.message("x")).contains("caption"));
+    }
+
     @Test void groupInfoCarriesOwnerAndFitsLineLimit() throws Exception {
         List<String> members = new ArrayList<>();
         for (int i = 0; i < 20; i++) {

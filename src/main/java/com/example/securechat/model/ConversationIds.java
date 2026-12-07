@@ -47,6 +47,26 @@ public final class ConversationIds {
         return id.substring(7);
     }
 
+    /** Identifier of a user's photo album, scoped to its owner. */
+    public static String album(String username) {
+        String a = normalize(username);
+        if (!validUsername(a)) {
+            throw new IllegalArgumentException("Album conversation requires a valid username");
+        }
+        return "album:" + a;
+    }
+
+    public static boolean isAlbum(String id) {
+        if (id == null || !id.startsWith("album:")) return false;
+        String owner = id.substring(6);
+        return validUsername(owner) && normalize(owner).equals(owner);
+    }
+
+    public static String albumOwner(String id) {
+        if (!isAlbum(id)) throw new IllegalArgumentException("Invalid album conversation identifier");
+        return id.substring(6);
+    }
+
     public static boolean isGroup(String id) {
         return id != null && id.startsWith("group:") && isValidFileId(id.substring(6));
     }

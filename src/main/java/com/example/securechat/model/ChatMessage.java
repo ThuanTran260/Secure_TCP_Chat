@@ -21,6 +21,8 @@ public final class ChatMessage {
     private String fileId;
     private String fileName;
     private String mime;
+    /** Optional text of an album photo; set on file_start and file_info. */
+    private String caption;
     private Long size;
     private Integer index;
     private String data;
@@ -217,6 +219,14 @@ public final class ChatMessage {
         return m;
     }
 
+    /** {@link #fileInfo} for an entry that carries a caption (null when there is none). */
+    public static ChatMessage fileInfo(String conversationId, String fileId, String fileName, String mime,
+                                       long size, String kind, String uploader, long timestamp, String caption) {
+        ChatMessage m = fileInfo(conversationId, fileId, fileName, mime, size, kind, uploader, timestamp);
+        m.caption = caption;
+        return m;
+    }
+
     public static ChatMessage fileListEnd(String conversationId) {
         ChatMessage m = new ChatMessage(MessageType.FILE_LIST_END);
         m.to = conversationId;
@@ -246,6 +256,14 @@ public final class ChatMessage {
         return m;
     }
 
+    /** {@link #fileStart} for an album photo with a caption. */
+    public static ChatMessage fileStart(String fileId, String to, String fileName, String mime, long size,
+                                        String kind, String caption) {
+        ChatMessage m = fileStart(fileId, to, fileName, mime, size, kind);
+        m.caption = caption;
+        return m;
+    }
+
     public static ChatMessage fileChunk(String fileId, int index, String base64) {
         ChatMessage m = new ChatMessage(MessageType.FILE_CHUNK);
         m.fileId = fileId;
@@ -262,6 +280,19 @@ public final class ChatMessage {
 
     public static ChatMessage fileGet(String fileId) {
         ChatMessage m = new ChatMessage(MessageType.FILE_GET);
+        m.fileId = fileId;
+        return m;
+    }
+
+    /** Client-to-server request to delete one photo of the sender's album. */
+    public static ChatMessage fileDelete(String fileId) {
+        ChatMessage m = new ChatMessage(MessageType.FILE_DELETE);
+        m.fileId = fileId;
+        return m;
+    }
+
+    public static ChatMessage fileDeleted(String fileId) {
+        ChatMessage m = new ChatMessage(MessageType.FILE_DELETED);
         m.fileId = fileId;
         return m;
     }
@@ -361,6 +392,7 @@ public final class ChatMessage {
         m.fileId = fileId;
         m.fileName = fileName;
         m.mime = mime;
+        m.caption = caption;
         m.size = size;
         m.index = index;
         m.data = data;
@@ -421,6 +453,9 @@ public final class ChatMessage {
 
     public String getMime() { return mime; }
     public void setMime(String mime) { this.mime = mime; }
+
+    public String getCaption() { return caption; }
+    public void setCaption(String caption) { this.caption = caption; }
 
     public Long getSize() { return size; }
     public void setSize(Long size) { this.size = size; }

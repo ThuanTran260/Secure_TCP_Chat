@@ -28,6 +28,12 @@ public final class FileTransfers {
     static final String AVATAR_KIND = "avatar";
     static final long MAX_AVATAR_BYTES = 256 * 1024;
     static final int MAX_AVATAR_PIXELS = 128;
+    static final String COVER_KIND = "cover";
+    static final long MAX_COVER_BYTES = 512 * 1024;
+    static final int MAX_COVER_WIDTH = 960;
+    static final int MAX_COVER_HEIGHT = 320;
+    static final long MAX_ALBUM_BYTES = 10 * 1024 * 1024;
+    static final int MAX_CAPTION_CODE_POINTS = 200;
     private static final byte[] PNG_SIGNATURE = {(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
     private static final int IHDR_TYPE = 0x49484452; // "IHDR"
     private static final int PNG_HEADER_BYTES = 24; // signature, chunk length, chunk type, width, height
@@ -61,14 +67,30 @@ public final class FileTransfers {
         String to = message.getTo() == null ? ConversationIds.LOBBY : message.getTo();
         if (uploads.containsKey(session.id())) { reject(session, "FILE_INVALID", message, to); return; }
         boolean avatar = ConversationIds.isAvatar(to);
+        String caption = null;
         if (avatar) {
-            // Avatars are public to read but only their owner may write; this is the only upload path
-            // that treats an avatar conversation as known, so it cannot leak into DMs or groups.
+            // Avatars and covers are public to read but only their owner may write; this is the only upload
+            // path that treats an avatar conversation as known, so it cannot leak into DMs or groups.
             if (!ConversationIds.avatarOwner(to).equals(session.username())) { reject(session, "NOT_MEMBER", message, to); return; }
-            if (!AVATAR_KIND.equals(message.getKind())) { reject(session, "FILE_INVALID", message, to); return; }
-            if (message.getSize() != null && message.getSize() > MAX_AVATAR_BYTES) {
-                reject(session, "AVATAR_TOO_LARGE", message, to); return;
+            boolean cover = COVER_KIND.equals(message.getKind());
+            if (!cover && !AVATAR_KIND.equals(message.getKind())) { reject(session, "FILE_INVALID", message, to); return; }
+            if (message.getSize() != null && message.getSize() > (cover ? MAX_COVER_BYTES : MAX_AVATAR_BYTES)) {
+                reject(session, cover ? "FILE_TOO_LARGE" : "AVATAR_TOO_LARGE", message, to); return;
             }
+        } else if (ConversationIds.isAlbum(to)) {
+            // Only the owner posts into an album; friends get read access in ChatServer.canAccess.
+            if (!ConversationIds.albumOwner(to).equals(session.username())) { reject(session, "NOT_MEMBER", message, to); return; }
+            if (!"image".equals(message.getKind())) { reject(session, "FILE_INVALID", message, to); return; }
+            if (message.getSize() != null && message.getSize() > MAX_ALBUM_BYTES) {
+                reject(session, "FILE_TOO_LARGE", message, to); return;
+            }
+            // strip(), not trim(): trim() would silently drop control characters that must be refused.
+            String text = message.getCaption() == null ? "" : message.getCaption().strip();
+            if (text.codePointCount(0, text.length()) > MAX_CAPTION_CODE_POINTS
+                    || text.codePoints().anyMatch(Character::isISOControl)) {
+                reject(session, "FILE_INVALID", message, to); return;
+            }
+            if (!text.isEmpty()) caption = text;
         } else {
             // Uploading into a direct conversation counts as sending, so it needs friendship too.
             String acl = server.sendError(session.username(), to);
@@ -83,11 +105,17 @@ public final class FileTransfers {
             reject(session, "FILE_INVALID", message, to); return;
         }
         FileStore.FileMeta meta = new FileStore.FileMeta(message.getFileId(), to, session.username(),
-                FileStore.sanitizeName(message.getFileName()), message.getMime(), message.getSize(), message.getKind());
-        // Reject metadata whose server enrichment would make the final attachment announcement invalid.
+                FileStore.sanitizeName(message.getFileName()), message.getMime(), message.getSize(), message.getKind(),
+                caption);
+        // Reject metadata whose server enrichment would make the final attachment announcement or the
+        // later file-list entry invalid.
         ChatMessage announced = attachment(session, meta);
         announced.setHistory(true);
-        if (!Protocol.fitsLine(JsonCodec.encode(announced))) { reject(session, "FILE_INVALID", message, to); return; }
+        ChatMessage listed = ChatMessage.fileInfo(to, meta.fileId(), meta.fileName(), meta.mime(), meta.size(),
+                meta.kind(), meta.uploader(), server.clock().millis(), meta.caption());
+        if (!Protocol.fitsLine(JsonCodec.encode(announced)) || !Protocol.fitsLine(JsonCodec.encode(listed))) {
+            reject(session, "FILE_INVALID", message, to); return;
+        }
         try {
             synchronized (this) {
                 // Checked together with the insert, so sessionClosed cannot run in between and leak the upload.
@@ -124,7 +152,10 @@ public final class FileTransfers {
         try {
             if (upload == null || !upload.metadata().fileId().equals(message.getFileId())) throw new IllegalStateException();
             boolean avatarUpload = ConversationIds.isAvatar(upload.metadata().conversationId());
-            if (!avatarUpload) {
+            // Avatars, covers and album photos are not chat messages. Only their owner can start them, and
+            // that never changes, so there is no send permission to check again.
+            boolean privateUpload = avatarUpload || ConversationIds.isAlbum(upload.metadata().conversationId());
+            if (!privateUpload) {
                 // The sender may have been removed from the group (or left it) since onStart. Check again before
                 // anything is stored or published. This takes no GroupCommands lock, so lock order is unchanged.
                 String acl = server.sendError(session.username(), upload.metadata().conversationId());
@@ -134,11 +165,13 @@ public final class FileTransfers {
                     return;
                 }
             }
-            FileStore.FileMeta meta = avatarUpload ? upload.complete(FileTransfers::requireSmallPng) : upload.complete();
+            boolean cover = COVER_KIND.equals(upload.metadata().kind());
+            FileStore.FileMeta meta = !avatarUpload ? upload.complete() : upload.complete(part -> requirePng(part,
+                    cover ? MAX_COVER_WIDTH : MAX_AVATAR_PIXELS, cover ? MAX_COVER_HEIGHT : MAX_AVATAR_PIXELS));
             uploads.remove(session.id(), upload);
-            if (ConversationIds.isAvatar(meta.conversationId())) {
-                // An avatar is not a chat message: no history, no broadcast. Only the uploader gets the
-                // usual completion notice so the client knows the fileId is ready for profile_update.
+            if (privateUpload) {
+                // No history, no broadcast. Only the uploader gets the usual completion notice, so the
+                // client knows the fileId is ready (for profile_update or the photo timeline).
                 String line = JsonCodec.encode(attachment(session, meta));
                 if (!Protocol.fitsLine(line)) throw new IllegalStateException();
                 if (!session.enqueue(line)) server.removeClient(session.id(), ChatServer.REASON_SEND_QUEUE_FULL);
@@ -155,25 +188,25 @@ public final class FileTransfers {
     }
 
     /**
-     * Accepts only a PNG whose IHDR declares at most {@link #MAX_AVATAR_PIXELS} in each direction. Every
-     * client decodes avatars on its UI thread, so a file claiming huge dimensions must never be stored.
+     * Accepts only a PNG whose IHDR declares at most {@code maxWidth} x {@code maxHeight}. Every client
+     * decodes avatars and covers on its UI thread, so a file claiming huge dimensions must never be stored.
      * Throws {@link IllegalStateException} for anything else.
      */
-    static void requireSmallPng(Path file) throws IOException {
+    static void requirePng(Path file, int maxWidth, int maxHeight) throws IOException {
         byte[] head = new byte[PNG_HEADER_BYTES];
         try (InputStream in = Files.newInputStream(file)) {
-            if (in.readNBytes(head, 0, head.length) < head.length) throw new IllegalStateException("Avatar is not a PNG");
+            if (in.readNBytes(head, 0, head.length) < head.length) throw new IllegalStateException("Image is not a PNG");
         }
         ByteBuffer buffer = ByteBuffer.wrap(head);
         for (byte expected : PNG_SIGNATURE) {
-            if (buffer.get() != expected) throw new IllegalStateException("Avatar is not a PNG");
+            if (buffer.get() != expected) throw new IllegalStateException("Image is not a PNG");
         }
         buffer.getInt(); // IHDR length; the type that follows is what identifies the chunk
-        if (buffer.getInt() != IHDR_TYPE) throw new IllegalStateException("Avatar is not a PNG");
+        if (buffer.getInt() != IHDR_TYPE) throw new IllegalStateException("Image is not a PNG");
         int width = buffer.getInt();
         int height = buffer.getInt();
-        if (width < 1 || height < 1 || width > MAX_AVATAR_PIXELS || height > MAX_AVATAR_PIXELS) {
-            throw new IllegalStateException("Avatar dimensions out of range");
+        if (width < 1 || height < 1 || width > maxWidth || height > maxHeight) {
+            throw new IllegalStateException("Image dimensions out of range");
         }
     }
 
@@ -186,7 +219,8 @@ public final class FileTransfers {
         }
         if (meta == null) { error(session, "FILE_NOT_FOUND", message, null); return; }
         if (!server.canAccess(session.username(), meta.conversationId())) {
-            error(session, "NOT_MEMBER", message, meta.conversationId()); return;
+            String code = ConversationIds.isAlbum(meta.conversationId()) ? "NOT_FRIENDS" : "NOT_MEMBER";
+            error(session, code, message, meta.conversationId()); return;
         }
         String key = session.id() + ":" + meta.fileId();
         if (!downloads.add(key)) { downloadError(session, message, meta.conversationId()); return; }
@@ -213,6 +247,29 @@ public final class FileTransfers {
         } catch (RejectedExecutionException e) {
             downloads.remove(key);
             downloadError(session, message, meta.conversationId());
+        }
+    }
+
+    /** Deletes one photo of the sender's own album; no other stored file can be deleted. */
+    public void onDelete(ClientSession session, ChatMessage message) {
+        String conversation = null;
+        try {
+            FileStore.FileMeta meta = server.files().meta(message.getFileId()).orElse(null);
+            if (meta == null || !ConversationIds.isAlbum(meta.conversationId())) {
+                error(session, "FILE_INVALID", message, null); return;
+            }
+            conversation = meta.conversationId();
+            if (!ConversationIds.albumOwner(conversation).equals(session.username())) {
+                error(session, "NOT_MEMBER", message, conversation); return;
+            }
+            if (!server.files().delete(meta.fileId())) { error(session, "FILE_INVALID", message, conversation); return; }
+            if (!session.enqueue(JsonCodec.encode(ChatMessage.fileDeleted(meta.fileId())))) {
+                server.removeClient(session.id(), ChatServer.REASON_SEND_QUEUE_FULL);
+            }
+            ChatServer.LOG.info("[INFO] File " + meta.fileId() + " deleted by client " + session.id());
+        } catch (IOException e) {
+            ChatServer.LOG.warning("File delete failed: " + e.getClass().getSimpleName());
+            error(session, "FILE_INVALID", message, conversation);
         }
     }
 

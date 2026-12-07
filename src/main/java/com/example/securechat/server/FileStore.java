@@ -17,7 +17,7 @@ import java.util.Optional;
 /** UUID-addressed attachments with exact-length, sequential uploads. */
 public final class FileStore {
     public record FileMeta(String fileId, String conversationId, String uploader, String fileName,
-                           String mime, long size, String kind) {}
+                           String mime, long size, String kind, String caption) {}
     /** A completed upload with the time it finished (epoch millis). */
     public record StoredFile(FileMeta meta, long uploadedAt) {}
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -40,7 +40,8 @@ public final class FileStore {
                 || Files.exists(path(meta.fileId(), ".part")) || Files.exists(path(meta.fileId(), ".bin"))
                 || Files.exists(path(meta.fileId(), ".json"))) throw new IllegalArgumentException("Invalid upload");
         String name = sanitizeName(meta.fileName());
-        FileMeta clean = new FileMeta(meta.fileId(), meta.conversationId(), meta.uploader(), name, meta.mime(), meta.size(), meta.kind());
+        FileMeta clean = new FileMeta(meta.fileId(), meta.conversationId(), meta.uploader(), name, meta.mime(), meta.size(), meta.kind(),
+                meta.caption());
         return new Upload(clean, Files.newOutputStream(path(meta.fileId(), ".part"), StandardOpenOption.CREATE_NEW));
     }
 
@@ -74,6 +75,17 @@ public final class FileStore {
         found.sort(Comparator.comparingLong(StoredFile::uploadedAt).reversed()
                 .thenComparing(f -> f.meta().fileId()));
         return found.subList(0, Math.min(Math.max(limit, 0), found.size()));
+    }
+
+    /**
+     * Removes a completed file; false when there is none. The metadata goes first, so a delete that fails
+     * halfway already leaves the file unlisted and undownloadable.
+     */
+    public synchronized boolean delete(String fileId) throws IOException {
+        if (meta(fileId).isEmpty()) return false;
+        Files.delete(path(fileId, ".json"));
+        Files.deleteIfExists(path(fileId, ".bin"));
+        return true;
     }
 
     public InputStream open(String fileId) throws IOException { return Files.newInputStream(path(fileId, ".bin")); }
