@@ -179,13 +179,15 @@ class ChatServerFriendTest extends ServerFeatureTestSupport {
         assertTrue(server.friends().areFriends("an", "binh"));
     }
 
-    @Test void declineTellsRequesterAndLeavesNoRelation() throws Exception {
+    @Test void declineTellsBothSidesAndLeavesNoRelation() throws Exception {
         RawTlsClient an = loginReady("an"), binh = loginReady("binh");
         an.send(ChatMessage.friendRequest("binh"));
         await(binh, m -> "friend".equals(m.getType()) && "incoming".equals(m.getRelation()));
         binh.send(ChatMessage.friendResponse("an", false));
         ChatMessage declined = await(an, m -> "friend".equals(m.getType()) && "none".equals(m.getRelation()));
         assertEquals("binh", declined.getUsername());
+        ChatMessage toDecliner = await(binh, m -> "friend".equals(m.getType()) && "none".equals(m.getRelation()));
+        assertEquals("an", toDecliner.getUsername());
         assertEquals(FriendStore.Relation.NONE, server.friends().relation("an", "binh"));
     }
 

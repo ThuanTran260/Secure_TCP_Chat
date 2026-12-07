@@ -242,15 +242,6 @@ public final class ChatState {
         }
     }
 
-    /** Drops an incoming request locally; the server tells only the requester about a decline. */
-    public void declined(String requester) {
-        if (requester == null) return;
-        Person known = people.get(requester.trim().toLowerCase(Locale.ROOT));
-        if (known == null || !"incoming".equals(known.relation())) return;
-        people.put(known.username(), new Person(known.username(), known.displayName(), known.avatarFileId(), "none"));
-        notifyListeners();
-    }
-
     public Optional<Person> person(String username) {
         return username == null ? Optional.empty() : Optional.ofNullable(people.get(username.trim().toLowerCase(Locale.ROOT)));
     }

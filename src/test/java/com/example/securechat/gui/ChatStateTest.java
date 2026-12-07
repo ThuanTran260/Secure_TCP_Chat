@@ -145,12 +145,12 @@ class ChatStateTest {
         assertEquals(List.of("binh"), state.friends().stream().map(ChatState.Person::username).toList());
         assertEquals("dm:an:binh", state.conversations().get(0).id());
     }
-    @Test void declinedDropsIncomingRequestLocally() {
+    @Test void declineAnswerDropsIncomingRequest() {
         ChatState state = new ChatState("an");
         state.apply(ChatMessage.friend("binh", "Bình", null, "incoming"));
         int[] notified = {0};
         state.addListener(() -> notified[0]++);
-        state.declined("binh");
+        state.apply(ChatMessage.friend("binh", "Bình", null, "none"));
         assertTrue(state.incomingRequests().isEmpty());
         assertEquals("none", state.person("binh").orElseThrow().relation());
         assertEquals(1, notified[0]);
