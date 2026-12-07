@@ -33,6 +33,8 @@ public enum MessageType {
     FRIEND_LIST_END("friend_list_end"),
     PROFILE_UPDATE("profile_update"),
     PROFILE("profile"),
+    PROFILE_REQUEST("profile_request"),
+    PROFILE_INFO("profile_info"),
     GROUP_ADD("group_add"),
     GROUP_REMOVE("group_remove"),
     GROUP_LEAVE("group_leave"),

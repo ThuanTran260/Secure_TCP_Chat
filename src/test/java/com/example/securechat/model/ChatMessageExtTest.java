@@ -117,6 +117,41 @@ class ChatMessageExtTest {
         assertEquals(MessageType.PROFILE_UPDATE, MessageType.fromValue("profile_update").orElseThrow());
     }
 
+    @Test void profileInfoRoundTrip() throws Exception {
+        ChatMessage request = JsonCodec.decode(JsonCodec.encode(ChatMessage.profileRequest("binh")));
+        assertEquals("profile_request", request.getType());
+        assertEquals(MessageType.PROFILE_REQUEST, request.messageType().orElseThrow());
+        assertEquals("binh", request.getTo());
+
+        ChatMessage info = JsonCodec.decode(JsonCodec.encode(ChatMessage.profileInfo(
+                "binh", "Bình", "file-2", "cover-1", "friends", "2004-05-17", "male", "Xin chào"))).copy();
+        assertEquals("profile_info", info.getType());
+        assertEquals(MessageType.PROFILE_INFO, info.messageType().orElseThrow());
+        assertEquals("binh", info.getUsername());
+        assertEquals("Bình", info.getDisplayName());
+        assertEquals("file-2", info.getAvatarFileId());
+        assertEquals("cover-1", info.getCoverFileId());
+        assertEquals("friends", info.getRelation());
+        assertEquals("2004-05-17", info.getBirthDate());
+        assertEquals("male", info.getGender());
+        assertEquals("Xin chào", info.getBio());
+
+        String update = JsonCodec.encode(ChatMessage.profileUpdate(null, null, "", "female", "hi", "cover-1"));
+        ChatMessage upd = JsonCodec.decode(update);
+        assertEquals("profile_update", upd.getType());
+        assertEquals("", upd.getBirthDate());
+        assertEquals("female", upd.getGender());
+        assertEquals("hi", upd.getBio());
+        assertEquals("cover-1", upd.getCoverFileId());
+        assertFalse(update.contains("displayName"));
+
+        assertEquals("cover-1", ChatMessage.profile("binh", "Bình", "file-2", "cover-1").getCoverFileId());
+        String bare = JsonCodec.encode(ChatMessage.profileInfo("binh", "Bình", null, null, "none", null, null, null));
+        for (String absent : new String[] {"birthDate", "gender", "bio", "coverFileId"}) {
+            assertFalse(bare.contains(absent), absent);
+        }
+    }
+
     @Test void friendLineWithMaxDisplayNameAndFileIdFitsOneLine() {
         String line = JsonCodec.encode(ChatMessage.friend("a".repeat(32), "Ư".repeat(30), "f".repeat(64), "incoming"));
         assertTrue(Protocol.fitsLine(line));

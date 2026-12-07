@@ -1,6 +1,8 @@
 package com.example.securechat.server;
 
+import com.example.securechat.common.Protocol;
 import com.example.securechat.model.ChatMessage;
+import com.example.securechat.model.JsonCodec;
 import com.example.securechat.testsupport.RawTlsClient;
 import com.example.securechat.testsupport.TestPng;
 import org.junit.jupiter.api.Test;
@@ -220,9 +222,208 @@ class ChatServerProfileTest extends ServerFeatureTestSupport {
         assertNull(server.profiles().get("an").avatarFileId());
     }
 
+    private static final String BIO = "Thích cà phê sữa đá";
+
+    /** an and binh are friends, chi is a stranger, and an has set all three details. */
+    private record People(RawTlsClient an, RawTlsClient binh, RawTlsClient chi) {}
+
+    private People peopleWithDetails() throws Exception {
+        People people = new People(loginReady("an"), loginReady("binh"), loginReady("chi"));
+        befriend(people.an(), "an", people.binh(), "binh");
+        people.an().send(ChatMessage.profileUpdate(null, null, "2004-05-17", "female", BIO, null));
+        await(people.an(), ChatServerProfileTest::isAnProfile);
+        await(people.binh(), ChatServerProfileTest::isAnProfile);
+        await(people.chi(), ChatServerProfileTest::isAnProfile);
+        return people;
+    }
+
+    private static boolean isAnProfile(ChatMessage m) {
+        return "profile".equals(m.getType()) && "an".equals(m.getUsername());
+    }
+
+    private ChatMessage profileOf(RawTlsClient client, String username) throws Exception {
+        client.send(ChatMessage.profileRequest(username));
+        return await(client, m -> "profile_info".equals(m.getType()));
+    }
+
+    private static void assertNoDetails(ChatMessage info) {
+        assertNull(info.getBirthDate());
+        assertNull(info.getGender());
+        assertNull(info.getBio());
+        assertFalse(JsonCodec.encode(info).contains(BIO));
+    }
+
+    @Test void friendSeesDetails() throws Exception {
+        People people = peopleWithDetails();
+        ChatMessage info = profileOf(people.binh(), "an");
+        assertEquals("an", info.getUsername());
+        assertEquals("an", info.getDisplayName());
+        assertEquals("friends", info.getRelation());
+        assertEquals("2004-05-17", info.getBirthDate());
+        assertEquals("female", info.getGender());
+        assertEquals(BIO, info.getBio());
+    }
+
+    @Test void strangerSeesOnlyPublicFields() throws Exception {
+        People people = peopleWithDetails();
+        String avatar = uploadAvatar(people.an(), "an", TestPng.bytes(3000));
+        String cover = uploadCover(people.an(), "an");
+        people.an().send(ChatMessage.profileUpdate("Nguyễn An", avatar, null, null, null, cover));
+        await(people.an(), ChatServerProfileTest::isAnProfile);
+        ChatMessage info = profileOf(people.chi(), "an");
+        assertEquals("Nguyễn An", info.getDisplayName());
+        assertEquals(avatar, info.getAvatarFileId());
+        assertEquals(cover, info.getCoverFileId());
+        assertEquals("none", info.getRelation());
+        assertNoDetails(info);
+    }
+
+    @Test void ownerSeesOwnDetails() throws Exception {
+        People people = peopleWithDetails();
+        // The requested name is normalized like every other username.
+        ChatMessage info = profileOf(people.an(), " AN ");
+        assertEquals("an", info.getUsername());
+        assertEquals("self", info.getRelation());
+        assertEquals("2004-05-17", info.getBirthDate());
+        assertEquals("female", info.getGender());
+        assertEquals(BIO, info.getBio());
+    }
+
+    @Test void pendingRequesterSeesNoDetails() throws Exception {
+        People people = peopleWithDetails();
+        people.chi().send(ChatMessage.friendRequest("an"));
+        await(people.chi(), m -> "friend".equals(m.getType()) && "outgoing".equals(m.getRelation()));
+        ChatMessage outgoing = profileOf(people.chi(), "an");
+        assertEquals("outgoing", outgoing.getRelation());
+        assertNoDetails(outgoing);
+        // The other side of the pending request has not accepted yet either.
+        ChatMessage incoming = profileOf(people.an(), "chi");
+        assertEquals("incoming", incoming.getRelation());
+        assertNoDetails(incoming);
+    }
+
+    @Test void unfriendHidesDetails() throws Exception {
+        People people = peopleWithDetails();
+        assertEquals(BIO, profileOf(people.binh(), "an").getBio());
+        people.binh().send(ChatMessage.friendRemove("an"));
+        await(people.binh(), m -> "friend".equals(m.getType()) && "an".equals(m.getUsername())
+                && "none".equals(m.getRelation()));
+        ChatMessage info = profileOf(people.binh(), "an");
+        assertEquals("none", info.getRelation());
+        assertNoDetails(info);
+    }
+
+    @Test void unknownUserRequest() throws Exception {
+        RawTlsClient an = loginReady("an");
+        for (String bad : new String[] {"khongco", "a b", "", null}) {
+            an.send(ChatMessage.profileRequest(bad));
+            error(an, "USER_NOT_FOUND");
+        }
+    }
+
+    @Test void broadcastNeverCarriesDetails() throws Exception {
+        RawTlsClient an = loginReady("an"), binh = loginReady("binh");
+        befriend(an, "an", binh, "binh");
+        String cover = uploadCover(an, "an");
+        an.send(ChatMessage.profileUpdate(null, null, "2004-05-17", "female", BIO, cover));
+        ChatMessage seen = await(binh, ChatServerProfileTest::isAnProfile);
+        assertEquals(cover, seen.getCoverFileId());
+        assertNoDetails(seen);
+        String line = JsonCodec.encode(seen);
+        assertFalse(line.contains("2004-05-17"));
+        assertFalse(line.contains("female"));
+        // The login snapshot is a broadcast of the same public fields, for the owner and for everyone else.
+        restartServer(Protocol.DEFAULT_SEND_QUEUE_CAPACITY);
+        for (String user : new String[] {"an", "chi"}) {
+            RawTlsClient client = connect();
+            login(client, user);
+            ChatMessage atLogin = await(client, ChatServerProfileTest::isAnProfile);
+            assertEquals(cover, atLogin.getCoverFileId());
+            assertNoDetails(atLogin);
+        }
+    }
+
+    @Test void invalidDetailsRejected() throws Exception {
+        RawTlsClient an = loginReady("an"), binh = loginReady("binh");
+        // MutableClock stands at 2026-01-01, so 2026-01-02 is in the future for the server.
+        for (ChatMessage bad : new ChatMessage[] {
+                ChatMessage.profileUpdate("An Mới", null, null, "x", null, null),
+                ChatMessage.profileUpdate("An Mới", null, "2026-01-02", null, null, null),
+                ChatMessage.profileUpdate("An Mới", null, null, null, "😀".repeat(101), null)}) {
+            an.send(bad);
+            error(an, "INVALID_PROFILE");
+        }
+        assertNoMessage(binh, ChatServerProfileTest::isAnProfile);
+        assertEquals(new ProfileStore.Profile("an", "an", null, null, null, null, null), server.profiles().get("an"));
+    }
+
+    @Test void coverFileIdMustBeOwnCover() throws Exception {
+        RawTlsClient an = loginReady("an"), binh = loginReady("binh");
+        String avatar = uploadAvatar(an, "an", TestPng.bytes(3000));
+        await(an, m -> "message".equals(m.getType()) && avatar.equals(m.getFileId()));
+        String binhCover = uploadCover(binh, "binh");
+        for (String bad : new String[] {avatar, binhCover, UUID.randomUUID().toString()}) {
+            an.send(ChatMessage.profileUpdate(null, null, null, null, null, bad));
+            error(an, "INVALID_PROFILE");
+        }
+        assertNoMessage(binh, ChatServerProfileTest::isAnProfile);
+        assertNull(server.profiles().get("an").coverFileId());
+        String cover = uploadCover(an, "an");
+        an.send(ChatMessage.profileUpdate(null, null, null, null, null, cover));
+        assertEquals(cover, await(binh, ChatServerProfileTest::isAnProfile).getCoverFileId());
+        assertEquals(cover, server.profiles().get("an").coverFileId());
+    }
+
+    @Test void coverIdAsAvatarRejected() throws Exception {
+        RawTlsClient an = loginReady("an"), binh = loginReady("binh");
+        String cover = uploadCover(an, "an");
+        an.send(ChatMessage.profileUpdate(null, cover));
+        error(an, "INVALID_PROFILE");
+        assertNoMessage(binh, ChatServerProfileTest::isAnProfile);
+        assertNull(server.profiles().get("an").avatarFileId());
+    }
+
+    @Test void nameOnlyUpdateKeepsDetails() throws Exception {
+        RawTlsClient an = loginReady("an");
+        String cover = uploadCover(an, "an");
+        an.send(ChatMessage.profileUpdate(null, null, "2004-05-17", "female", BIO, cover));
+        await(an, ChatServerProfileTest::isAnProfile);
+        an.send(ChatMessage.profileUpdate("Nguyễn An", null));
+        ChatMessage own = await(an, ChatServerProfileTest::isAnProfile);
+        assertEquals("Nguyễn An", own.getDisplayName());
+        assertEquals(cover, own.getCoverFileId());
+        assertEquals(new ProfileStore.Profile("an", "Nguyễn An", null, "2004-05-17", "female", BIO, cover),
+                server.profiles().get("an"));
+    }
+
+    @Test void longestBioFitsProfileInfo() throws Exception {
+        RawTlsClient an = loginReady("an");
+        String name = "😀".repeat(30);
+        String bio = "😀".repeat(100);
+        String avatar = uploadAvatar(an, "an", TestPng.bytes(3000));
+        String cover = uploadCover(an, "an");
+        an.send(ChatMessage.profileUpdate(name, avatar, "2004-05-17", "female", bio, cover));
+        await(an, ChatServerProfileTest::isAnProfile);
+        ChatMessage info = profileOf(an, "an");
+        assertEquals(bio, info.getBio());
+        assertEquals(name, info.getDisplayName());
+        assertTrue(Protocol.fitsLine(JsonCodec.encode(info)));
+    }
+
+    /** Uploads a cover and waits until the server has stored it. */
+    private String uploadCover(RawTlsClient client, String owner) throws Exception {
+        String id = upload(client, owner, "cover", TestPng.bytes(960, 320, 3000));
+        await(client, m -> "message".equals(m.getType()) && id.equals(m.getFileId()));
+        return id;
+    }
+
     private String uploadAvatar(RawTlsClient client, String owner, byte[] data) throws Exception {
+        return upload(client, owner, "avatar", data);
+    }
+
+    private String upload(RawTlsClient client, String owner, String kind, byte[] data) throws Exception {
         String id = UUID.randomUUID().toString();
-        client.send(ChatMessage.fileStart(id, "avatar:" + owner, "avatar.png", "image/png", data.length, "avatar"));
+        client.send(ChatMessage.fileStart(id, "avatar:" + owner, kind + ".png", "image/png", data.length, kind));
         for (int offset = 0, index = 0; offset < data.length; offset += 2048, index++) {
             byte[] chunk = Arrays.copyOfRange(data, offset, Math.min(data.length, offset + 2048));
             client.send(ChatMessage.fileChunk(id, index, Base64.getEncoder().encodeToString(chunk)));

@@ -35,7 +35,12 @@ public final class ChatMessage {
     private Boolean history;
     private String displayName;
     private String avatarFileId;
-    /** One of none, outgoing, incoming, friends. */
+    private String coverFileId;
+    /** Personal details; only set on profile_update and on profile_info for the owner or a friend. */
+    private String birthDate;
+    private String gender;
+    private String bio;
+    /** One of none, outgoing, incoming, friends; profile_info also uses self. */
     private String relation;
     private String query;
     private Boolean accept;
@@ -368,11 +373,52 @@ public final class ChatMessage {
         return m;
     }
 
+    /** {@link #profileUpdate} that also changes details or the cover; null keeps, "" clears a detail. */
+    public static ChatMessage profileUpdate(String displayName, String avatarFileId, String birthDate,
+                                            String gender, String bio, String coverFileId) {
+        ChatMessage m = profileUpdate(displayName, avatarFileId);
+        m.birthDate = birthDate;
+        m.gender = gender;
+        m.bio = bio;
+        m.coverFileId = coverFileId;
+        return m;
+    }
+
     public static ChatMessage profile(String username, String displayName, String avatarFileId) {
         ChatMessage m = new ChatMessage(MessageType.PROFILE);
         m.username = username;
         m.displayName = displayName;
         m.avatarFileId = avatarFileId;
+        return m;
+    }
+
+    /** The public profile line, which every online user receives. */
+    public static ChatMessage profile(String username, String displayName, String avatarFileId, String coverFileId) {
+        ChatMessage m = profile(username, displayName, avatarFileId);
+        m.coverFileId = coverFileId;
+        return m;
+    }
+
+    /** Client-to-server request for one user's profile page; the username travels in {@code to}. */
+    public static ChatMessage profileRequest(String username) {
+        ChatMessage m = new ChatMessage(MessageType.PROFILE_REQUEST);
+        m.to = username;
+        return m;
+    }
+
+    /** Answer to {@link #profileRequest}; the details are null unless the requester may see them. */
+    public static ChatMessage profileInfo(String username, String displayName, String avatarFileId,
+                                          String coverFileId, String relation, String birthDate, String gender,
+                                          String bio) {
+        ChatMessage m = new ChatMessage(MessageType.PROFILE_INFO);
+        m.username = username;
+        m.displayName = displayName;
+        m.avatarFileId = avatarFileId;
+        m.coverFileId = coverFileId;
+        m.relation = relation;
+        m.birthDate = birthDate;
+        m.gender = gender;
+        m.bio = bio;
         return m;
     }
 
@@ -404,6 +450,10 @@ public final class ChatMessage {
         m.history = history;
         m.displayName = displayName;
         m.avatarFileId = avatarFileId;
+        m.coverFileId = coverFileId;
+        m.birthDate = birthDate;
+        m.gender = gender;
+        m.bio = bio;
         m.relation = relation;
         m.query = query;
         m.accept = accept;
@@ -489,6 +539,18 @@ public final class ChatMessage {
 
     public String getAvatarFileId() { return avatarFileId; }
     public void setAvatarFileId(String avatarFileId) { this.avatarFileId = avatarFileId; }
+
+    public String getCoverFileId() { return coverFileId; }
+    public void setCoverFileId(String coverFileId) { this.coverFileId = coverFileId; }
+
+    public String getBirthDate() { return birthDate; }
+    public void setBirthDate(String birthDate) { this.birthDate = birthDate; }
+
+    public String getGender() { return gender; }
+    public void setGender(String gender) { this.gender = gender; }
+
+    public String getBio() { return bio; }
+    public void setBio(String bio) { this.bio = bio; }
 
     public String getRelation() { return relation; }
     public void setRelation(String relation) { this.relation = relation; }

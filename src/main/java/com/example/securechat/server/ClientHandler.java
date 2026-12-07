@@ -13,6 +13,7 @@ import com.example.securechat.model.JsonCodec;
 import com.example.securechat.model.MessageType;
 import java.io.IOException;
 import java.net.SocketTimeoutException;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -293,14 +294,14 @@ final class ClientHandler implements Runnable {
 
     /**
      * Sends the user's own profile, one {@code friend} line per relationship, the end marker, and then one
-     * {@code profile} line for every other user with a customised display name or avatar, so lobby and group
+     * {@code profile} line for every other user with a customised display name, avatar or cover, so lobby and group
      * messages from non-friends show names and avatars. Held under the friend store's lock so a concurrent
      * request or profile update cannot slip a newer line in between the snapshot and the queued lines
      * (a stale line would overwrite the newer state).
      */
     private boolean sendSocialState(ClientSession session, String username) {
         ProfileStore.Profile own = server.profiles().get(username);
-        if (!sendChecked(session, ChatMessage.profile(username, own.displayName(), own.avatarFileId()))) return false;
+        if (!sendChecked(session, publicProfile(own))) return false;
         synchronized (server.friends()) {
             List<Map.Entry<String, FriendStore.Relation>> relations =
                     new ArrayList<>(server.friends().relationsOf(username).entrySet());
@@ -312,8 +313,7 @@ final class ClientHandler implements Runnable {
             // At most one line per registered user (UserStore.MAX_USERS), well inside the send queue.
             for (ProfileStore.Profile profile : server.profiles().customProfiles()) {
                 if (profile.username().equals(username)) continue;
-                if (!sendChecked(session, ChatMessage.profile(profile.username(), profile.displayName(),
-                        profile.avatarFileId()))) return false;
+                if (!sendChecked(session, publicProfile(profile))) return false;
             }
         }
         return true;
@@ -357,6 +357,8 @@ final class ClientHandler implements Runnable {
                 return handleFriendRemove(session, message);
             case PROFILE_UPDATE:
                 return handleProfileUpdate(session, message);
+            case PROFILE_REQUEST:
+                return handleProfileRequest(session, message);
             case FILE_START:
                 server.fileTransfers().onStart(session, message); return null;
             case FILE_CHUNK:
@@ -493,26 +495,38 @@ final class ClientHandler implements Runnable {
     }
 
     /**
-     * Applies a display name and/or avatar change, then sends the stored profile to every online user,
-     * the sender included, so names and avatars show in the lobby and groups too. A null field keeps its
-     * current value. Taken under the friend store's lock (the same lock as {@link #sendSocialState}) so
-     * two quick updates reach everyone in order and a logging-in user never gets a stale snapshot.
+     * Applies a change of display name, avatar, cover or details, then sends the public part of the stored
+     * profile to every online user, the sender included, so names and avatars show in the lobby and groups
+     * too. A null field keeps its current value. Taken under the friend store's lock (the same lock as
+     * {@link #sendSocialState}) so two quick updates reach everyone in order and a logging-in user never
+     * gets a stale snapshot.
      */
     private String handleProfileUpdate(ClientSession session, ChatMessage message) {
         String me = session.username();
         String avatarFileId = message.getAvatarFileId();
+        String coverFileId = message.getCoverFileId();
         try {
             String name = message.getDisplayName() == null ? null : ProfileStore.normalizeDisplayName(message.getDisplayName());
-            if (avatarFileId != null && !ownsAvatarFile(me, avatarFileId)) return reply(session, "INVALID_PROFILE");
+            String birthDate = message.getBirthDate() == null ? null
+                    : ProfileStore.normalizeBirthDate(message.getBirthDate(), LocalDate.now(server.clock()));
+            String gender = message.getGender() == null ? null : ProfileStore.normalizeGender(message.getGender());
+            String bio = message.getBio() == null ? null : ProfileStore.normalizeBio(message.getBio());
+            if (avatarFileId != null && !ownsProfileImage(me, avatarFileId, FileTransfers.AVATAR_KIND)) {
+                return reply(session, "INVALID_PROFILE");
+            }
+            if (coverFileId != null && !ownsProfileImage(me, coverFileId, FileTransfers.COVER_KIND)) {
+                return reply(session, "INVALID_PROFILE");
+            }
             ProfileStore.Profile current = server.profiles().get(me);
             String candidate = JsonCodec.encode(ChatMessage.profile(me, name == null ? current.displayName() : name,
-                    avatarFileId == null ? current.avatarFileId() : avatarFileId));
+                    avatarFileId == null ? current.avatarFileId() : avatarFileId,
+                    coverFileId == null ? current.coverFileId() : coverFileId));
             if (!Protocol.fitsLine(candidate)) return reply(session, "INVALID_PROFILE");
             synchronized (server.friends()) {
-                ProfileStore.Profile updated = server.profiles().update(me, name, avatarFileId);
-                ChatMessage profile = ChatMessage.profile(me, updated.displayName(), updated.avatarFileId());
+                ProfileStore.Profile updated = server.profiles().update(me,
+                        new ProfileStore.Change(name, avatarFileId, birthDate, gender, bio, coverFileId));
                 // The line was size-checked above, and broadcast skips sessions that are not authenticated yet.
-                server.broadcast(profile);
+                server.broadcast(publicProfile(updated));
             }
             return null;
         } catch (IllegalArgumentException e) {
@@ -523,12 +537,40 @@ final class ClientHandler implements Runnable {
         }
     }
 
-    /** True when the file is a completed upload by {@code user} into their own {@code avatar:<user>} conversation. */
-    private boolean ownsAvatarFile(String user, String fileId) throws IOException {
+    /**
+     * Answers with one user's profile; birth date, gender and bio only go to the owner and to friends.
+     * Taken under the friend store's lock so the answer cannot overtake a newer friendship change.
+     */
+    private String handleProfileRequest(ClientSession session, ChatMessage message) {
+        String me = session.username();
+        String target = UserStore.normalize(message.getTo());
+        if (!server.users().exists(target)) return reply(session, "USER_NOT_FOUND");
+        synchronized (server.friends()) {
+            boolean self = target.equals(me);
+            FriendStore.Relation relation = self ? null : server.friends().relation(me, target);
+            boolean detailed = self || relation == FriendStore.Relation.FRIENDS;
+            ProfileStore.Profile profile = server.profiles().get(target);
+            ChatMessage info = ChatMessage.profileInfo(target, profile.displayName(), profile.avatarFileId(),
+                    profile.coverFileId(), self ? "self" : relation.name().toLowerCase(Locale.ROOT),
+                    detailed ? profile.birthDate() : null,
+                    detailed ? profile.gender() : null,
+                    detailed ? profile.bio() : null);
+            return sendChecked(session, info) ? null : ChatServer.REASON_SEND_QUEUE_FULL;
+        }
+    }
+
+    /** The broadcast view of a profile: never carries birth date, gender or bio. */
+    private static ChatMessage publicProfile(ProfileStore.Profile profile) {
+        return ChatMessage.profile(profile.username(), profile.displayName(), profile.avatarFileId(),
+                profile.coverFileId());
+    }
+
+    /** True when the file is a completed {@code kind} upload by {@code user} into their own {@code avatar:<user>}. */
+    private boolean ownsProfileImage(String user, String fileId, String kind) throws IOException {
         FileStore.FileMeta meta = server.files().meta(fileId).orElse(null);
         return meta != null && user.equals(meta.uploader())
                 && ConversationIds.avatar(user).equals(meta.conversationId())
-                && FileTransfers.AVATAR_KIND.equals(meta.kind());
+                && kind.equals(meta.kind());
     }
 
     private String handleHistory(ClientSession session, ChatMessage message) throws IOException {
