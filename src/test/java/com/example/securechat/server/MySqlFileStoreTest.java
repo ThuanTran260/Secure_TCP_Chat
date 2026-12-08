@@ -1,0 +1,71 @@
+package com.example.securechat.server;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+import com.example.securechat.testsupport.MySqlTestDb;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+
+@EnabledIfEnvironmentVariable(named = "CHAT_TEST_DB_URL", matches = ".+")
+class MySqlFileStoreTest extends FileStoreContract {
+    private Database db;
+
+    @BeforeEach
+    void openEmptyDatabase() throws IOException {
+        db = MySqlTestDb.open();
+        MySqlTestDb.reset(db);
+        MySqlTestDb.insertUsers(db, "an", "binh");
+    }
+
+    @AfterEach
+    void close() {
+        if (db != null) db.close();
+    }
+
+    @Override
+    FileIndex index() {
+        return new MySqlFileIndex(db);
+    }
+
+    @Test
+    void failedInsertDeletesBin() throws IOException {
+        FileStore store = new FileStore(dir, new ForwardingFileIndex(index()) {
+            @Override public void insert(FileStore.FileMeta meta, long uploadedAt) throws IOException {
+                throw new IOException("insert refused");
+            }
+        });
+        FileStore.FileMeta meta = meta(DM, "a.png");
+
+        IOException failure = assertThrows(IOException.class, () -> upload(store, meta));
+
+        assertEquals("insert refused", failure.getMessage());
+        assertFalse(Files.exists(dir.resolve(meta.fileId() + ".bin")));
+        assertFalse(Files.exists(dir.resolve(meta.fileId() + ".part")));
+        assertEquals(Optional.empty(), store.meta(meta.fileId()));
+        assertEquals(Set.of(), index().ids());
+    }
+
+    /** Ties on the stored time are broken by insertion order, whatever the file ids are. */
+    @Test
+    void sameMillisecondListsLatestInsertFirst() throws IOException {
+        FileStore.FileMeta first = meta("bbbbbbbb-0000-0000-0000-000000000000", DM, "first");
+        FileStore.FileMeta second = meta("cccccccc-0000-0000-0000-000000000000", DM, "second");
+        FileStore.FileMeta third = meta("aaaaaaaa-0000-0000-0000-000000000000", DM, "third");
+        for (FileStore.FileMeta meta : List.of(first, second, third)) index().insert(meta, 1_234_567_890_123L);
+
+        assertEquals(List.of(
+                        new FileStore.StoredFile(third, 1_234_567_890_123L),
+                        new FileStore.StoredFile(second, 1_234_567_890_123L),
+                        new FileStore.StoredFile(first, 1_234_567_890_123L)),
+                index().list(DM, 10));
+    }
+}

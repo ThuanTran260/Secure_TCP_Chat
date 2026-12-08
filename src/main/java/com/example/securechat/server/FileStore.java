@@ -2,43 +2,68 @@ package com.example.securechat.server;
 
 import com.example.securechat.common.Protocol;
 import com.example.securechat.model.ConversationIds;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
-import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
-/** UUID-addressed attachments with exact-length, sequential uploads. */
+/**
+ * UUID-addressed attachments with exact-length, sequential uploads. The bytes are {@code <id>.bin} files and
+ * the metadata is in a {@link FileIndex}; a file exists only when both do.
+ */
 public final class FileStore {
     public record FileMeta(String fileId, String conversationId, String uploader, String fileName,
                            String mime, long size, String kind, String caption) {}
     /** A completed upload with the time it finished (epoch millis). */
     public record StoredFile(FileMeta meta, long uploadedAt) {}
-    private static final ObjectMapper JSON = new ObjectMapper();
     private final Path dir;
+    private final FileIndex index;
+    private final int danglingRows;
 
     public FileStore(Path dir) throws IOException {
+        this(dir, new JsonFileIndex(dir));
+    }
+
+    FileStore(Path dir, FileIndex index) throws IOException {
         this.dir = dir.toAbsolutePath().normalize();
+        this.index = index;
         Files.createDirectories(this.dir);
-        // No upload can survive a process restart; remove abandoned temporary data.
+        // Read the index first: when that fails, no stored content may be touched.
+        Set<String> known = index.ids();
         try (var paths = Files.list(this.dir)) {
-            for (Path p : paths.filter(p -> p.getFileName().toString().endsWith(".part")).toList()) {
-                Files.deleteIfExists(p);
+            for (Path p : paths.toList()) {
+                String name = p.getFileName().toString();
+                // No upload can survive a process restart; remove abandoned temporary data. Content without
+                // an index entry was cut off between its two steps and can never be reached.
+                if (name.endsWith(".part") || isUnindexedContent(name, known)) Files.deleteIfExists(p);
             }
         }
+        // Entries without content are kept: the cause may be a wrong data directory.
+        this.danglingRows = (int) known.stream().filter(id -> !hasContent(id)).count();
+        if (danglingRows > 0) {
+            ChatServer.LOG.warning("[WARN] File index: " + danglingRows + " entries have no stored content and are hidden");
+        }
     }
+
+    private static boolean isUnindexedContent(String name, Set<String> known) {
+        if (!name.endsWith(".bin")) return false;
+        String id = name.substring(0, name.length() - ".bin".length());
+        return ConversationIds.isValidFileId(id) && !known.contains(id);
+    }
+
+    /** How many index entries had no content when this store was opened. */
+    int danglingRows() { return danglingRows; }
 
     public synchronized Upload begin(FileMeta meta) throws IOException {
         path(meta.fileId(), ".part");
         if (meta.size() <= 0 || meta.size() > Protocol.MAX_FILE_BYTES
                 || Files.exists(path(meta.fileId(), ".part")) || Files.exists(path(meta.fileId(), ".bin"))
-                || Files.exists(path(meta.fileId(), ".json"))) throw new IllegalArgumentException("Invalid upload");
+                || index.find(meta.fileId()).isPresent()) throw new IllegalArgumentException("Invalid upload");
         String name = sanitizeName(meta.fileName());
         FileMeta clean = new FileMeta(meta.fileId(), meta.conversationId(), meta.uploader(), name, meta.mime(), meta.size(), meta.kind(),
                 meta.caption());
@@ -46,35 +71,28 @@ public final class FileStore {
     }
 
     public synchronized Optional<FileMeta> meta(String fileId) throws IOException {
-        if (!ConversationIds.isValidFileId(fileId)) return Optional.empty();
-        Path file = path(fileId, ".json");
-        if (!Files.isRegularFile(file) || !Files.isRegularFile(path(fileId, ".bin"))) return Optional.empty();
-        FileMeta meta = JSON.readValue(file.toFile(), FileMeta.class);
-        return fileId.equals(meta.fileId()) ? Optional.of(meta) : Optional.empty();
+        if (!ConversationIds.isValidFileId(fileId) || !hasContent(fileId)) return Optional.empty();
+        return index.find(fileId).map(StoredFile::meta);
     }
 
-    /**
-     * Completed files of one conversation, newest first by the stored file's last-modified time (ties by
-     * file id), at most {@code limit}. Unreadable or mismatched entries are skipped, not fatal.
-     */
+    /** Completed files of one conversation, newest first in the index's order, at most {@code limit}. */
     public synchronized List<StoredFile> list(String conversationId, int limit) throws IOException {
-        List<StoredFile> found = new ArrayList<>();
-        try (var paths = Files.list(dir)) {
-            for (Path json : paths.filter(p -> p.getFileName().toString().endsWith(".json")).toList()) {
-                String name = json.getFileName().toString();
-                try {
-                    Optional<FileMeta> meta = meta(name.substring(0, name.length() - ".json".length()));
-                    if (meta.isEmpty() || !meta.get().conversationId().equals(conversationId)) continue;
-                    long uploadedAt = Files.getLastModifiedTime(path(meta.get().fileId(), ".bin")).toMillis();
-                    found.add(new StoredFile(meta.get(), uploadedAt));
-                } catch (IOException | RuntimeException e) {
-                    // A damaged or concurrently removed entry must not hide the other files.
-                }
-            }
+        if (limit <= 0) return List.of();
+        List<StoredFile> entries = index.list(conversationId, limit);
+        List<StoredFile> found = withContent(entries);
+        // Hidden entries must not take places from files that can be shown.
+        if (found.size() < entries.size() && entries.size() == limit) {
+            found = withContent(index.list(conversationId, Integer.MAX_VALUE));
         }
-        found.sort(Comparator.comparingLong(StoredFile::uploadedAt).reversed()
-                .thenComparing(f -> f.meta().fileId()));
-        return found.subList(0, Math.min(Math.max(limit, 0), found.size()));
+        return found.subList(0, Math.min(limit, found.size()));
+    }
+
+    private List<StoredFile> withContent(List<StoredFile> entries) {
+        return entries.stream().filter(f -> hasContent(f.meta().fileId())).toList();
+    }
+
+    private boolean hasContent(String fileId) {
+        return ConversationIds.isValidFileId(fileId) && Files.isRegularFile(path(fileId, ".bin"));
     }
 
     /**
@@ -82,8 +100,7 @@ public final class FileStore {
      * halfway already leaves the file unlisted and undownloadable.
      */
     public synchronized boolean delete(String fileId) throws IOException {
-        if (meta(fileId).isEmpty()) return false;
-        Files.delete(path(fileId, ".json"));
+        if (meta(fileId).isEmpty() || !index.remove(fileId)) return false;
         Files.deleteIfExists(path(fileId, ".bin"));
         return true;
     }
@@ -106,6 +123,20 @@ public final class FileStore {
         }
         if (failure != null) throw failure;
         return deleted;
+    }
+
+    /** Moves a finished upload into place and records it; when recording fails, nothing stays behind. */
+    private synchronized void store(FileMeta meta) throws IOException {
+        Path content = path(meta.fileId(), ".bin");
+        Files.move(path(meta.fileId(), ".part"), content);
+        boolean recorded = false;
+        try {
+            index.insert(meta, System.currentTimeMillis());
+            recorded = true;
+        } finally {
+            // If this delete fails too, the next start sweeps the unindexed content.
+            if (!recorded) content.toFile().delete();
+        }
     }
 
     public InputStream open(String fileId) throws IOException { return Files.newInputStream(path(fileId, ".bin")); }
@@ -160,16 +191,9 @@ public final class FileStore {
             if (closed || written != meta.size()) throw new IllegalStateException("Incomplete upload");
             out.close();
             check.check(path(meta.fileId(), ".part"));
-            try {
-                Files.move(path(meta.fileId(), ".part"), path(meta.fileId(), ".bin"));
-                JSON.writeValue(path(meta.fileId(), ".json").toFile(), meta);
-                closed = true;
-                return meta;
-            } catch (IOException e) {
-                Files.deleteIfExists(path(meta.fileId(), ".bin"));
-                Files.deleteIfExists(path(meta.fileId(), ".json"));
-                throw e;
-            }
+            store(meta);
+            closed = true;
+            return meta;
         }
 
         public synchronized void abort() {
