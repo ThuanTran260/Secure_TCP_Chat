@@ -242,6 +242,41 @@ abstract class FileStoreContract {
         assertEquals(Optional.of(stored), open().meta(stored.fileId()));
     }
 
+    @Test
+    void longNameIsCutBetweenCodePoints() throws IOException {
+        String head = "a".repeat(119);
+        // The emoji takes positions 119 and 120, so it does not fit and is dropped whole.
+        FileStore.FileMeta straddling = upload(open(), meta(DM, head + "\uD83D\uDE00.png"));
+        // One position earlier it fits and is kept whole.
+        String fitting = "a".repeat(118) + "\uD83D\uDE00";
+        FileStore.FileMeta kept = upload(open(), meta(DM, fitting + ".png"));
+
+        assertEquals(head, straddling.fileName());
+        assertEquals(fitting, kept.fileName());
+        assertEquals(Optional.of(straddling), open().meta(straddling.fileId()));
+        assertEquals(Optional.of(kept), open().meta(kept.fileId()));
+    }
+
+    @Test
+    void unreadableIndexAtStartTouchesNothing() throws IOException {
+        FileStore.FileMeta stored = upload(open(), meta(DM, "kept"));
+        Path unknown = Files.write(dir.resolve(UUID.randomUUID() + ".bin"), BYTES);
+        Path part = Files.write(dir.resolve(UUID.randomUUID() + ".part"), BYTES);
+        FileIndex failing = new ForwardingFileIndex(index()) {
+            @Override public Set<String> ids() throws IOException {
+                throw new IOException("ids refused");
+            }
+        };
+
+        IOException failure = assertThrows(IOException.class, () -> new FileStore(dir, failing));
+
+        assertEquals("ids refused", failure.getMessage());
+        assertTrue(Files.exists(bin(stored)));
+        assertTrue(Files.exists(unknown));
+        assertTrue(Files.exists(part));
+        assertFalse(Files.exists(dir.resolve("orphaned")));
+    }
+
     /** Passes every call on, so a test can break one of them. */
     static class ForwardingFileIndex implements FileIndex {
         private final FileIndex target;

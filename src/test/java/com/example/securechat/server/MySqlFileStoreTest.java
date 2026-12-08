@@ -1,12 +1,15 @@
 package com.example.securechat.server;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.example.securechat.testsupport.MySqlTestDb;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -52,6 +55,51 @@ class MySqlFileStoreTest extends FileStoreContract {
         assertFalse(Files.exists(dir.resolve(meta.fileId() + ".part")));
         assertEquals(Optional.empty(), store.meta(meta.fileId()));
         assertEquals(Set.of(), index().ids());
+    }
+
+    /** The row can be committed although the insert reports a failure; the content must then stay. */
+    @Test
+    void insertThatCommitsAndThenThrowsKeepsTheFile() throws IOException {
+        FileStore store = new FileStore(dir, new ForwardingFileIndex(index()) {
+            @Override public void insert(FileStore.FileMeta meta, long uploadedAt) throws IOException {
+                super.insert(meta, uploadedAt);
+                throw new IOException("connection lost after commit");
+            }
+        });
+
+        FileStore.FileMeta meta = upload(store, meta(DM, "a.png"));
+
+        assertEquals(List.of(meta), store.list(DM, 10).stream().map(FileStore.StoredFile::meta).toList());
+        assertEquals(Optional.of(meta), open().meta(meta.fileId()));
+        try (var in = open().open(meta.fileId())) {
+            assertArrayEquals(new byte[] {7, 8, 9}, in.readAllBytes());
+        }
+    }
+
+    /** With neither answer the content stays; the next start sets it aside if there is no row. */
+    @Test
+    void failedInsertAndLookupKeepTheContent() throws IOException {
+        FileStore.FileMeta meta = meta(DM, "a.png");
+        FileStore store = new FileStore(dir, new ForwardingFileIndex(index()) {
+            private boolean broken;
+
+            @Override public void insert(FileStore.FileMeta stored, long uploadedAt) throws IOException {
+                broken = true;
+                throw new IOException("insert refused");
+            }
+
+            @Override public Optional<FileStore.StoredFile> find(String fileId) throws IOException {
+                if (broken) throw new IOException("lookup refused");
+                return super.find(fileId);
+            }
+        });
+
+        IOException failure = assertThrows(IOException.class, () -> upload(store, meta));
+
+        assertEquals("insert refused", failure.getMessage());
+        assertEquals(List.of("lookup refused"),
+                Arrays.stream(failure.getSuppressed()).map(Throwable::getMessage).toList());
+        assertTrue(Files.exists(dir.resolve(meta.fileId() + ".bin")));
     }
 
     /** Ties on the stored time are broken by insertion order, whatever the file ids are. */

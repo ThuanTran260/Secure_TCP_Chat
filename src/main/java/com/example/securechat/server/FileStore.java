@@ -23,6 +23,7 @@ public final class FileStore {
     public record StoredFile(FileMeta meta, long uploadedAt) {}
     /** Folder for content the index does not know. */
     private static final String ORPHANED = "orphaned";
+    private static final int MAX_NAME_LENGTH = 120;
     private final Path dir;
     private final FileIndex index;
     private final int danglingRows;
@@ -147,17 +148,32 @@ public final class FileStore {
         return deleted;
     }
 
-    /** Moves a finished upload into place and records it; when recording fails, nothing stays behind. */
+    /**
+     * Moves a finished upload into place and records it. When recording fails, the index is asked whether the
+     * entry is there after all: the content is removed only when it surely is not.
+     */
     private synchronized void store(FileMeta meta) throws IOException {
         Path content = path(meta.fileId(), ".bin");
         Files.move(path(meta.fileId(), ".part"), content);
-        boolean recorded = false;
+        boolean keep = false;
         try {
             index.insert(meta, System.currentTimeMillis());
-            recorded = true;
+            keep = true;
+        } catch (IOException e) {
+            try {
+                keep = index.find(meta.fileId()).isPresent();
+            } catch (IOException | RuntimeException lookup) {
+                // Unknown: keep the content. The next start sets it aside if there is no entry.
+                keep = true;
+                e.addSuppressed(lookup);
+                throw e;
+            }
+            if (!keep) throw e;
+            ChatServer.LOG.warning("[WARN] File " + meta.fileId() + " is stored although recording it failed: "
+                    + e.getClass().getSimpleName() + ": " + e.getMessage());
         } finally {
             // If this delete fails too, the next start sets the unindexed content aside.
-            if (!recorded) content.toFile().delete();
+            if (!keep) content.toFile().delete();
         }
     }
 
@@ -172,7 +188,10 @@ public final class FileStore {
         String name = input == null ? "file" : input.replace('\\', '/');
         name = name.substring(name.lastIndexOf('/') + 1).replaceAll("[\\p{Cntrl}]", "_");
         if (name.isBlank() || name.equals(".") || name.equals("..")) name = "file";
-        return name.substring(0, Math.min(120, name.length()));
+        if (name.length() <= MAX_NAME_LENGTH) return name;
+        // Half a surrogate pair is not text: the database would store '?' and a history file refuses it.
+        int end = Character.isHighSurrogate(name.charAt(MAX_NAME_LENGTH - 1)) ? MAX_NAME_LENGTH - 1 : MAX_NAME_LENGTH;
+        return name.substring(0, end);
     }
 
     /** Content check run on a completed upload before it is stored. */
