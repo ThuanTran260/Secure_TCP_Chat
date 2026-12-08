@@ -1,9 +1,6 @@
 package com.example.securechat.server;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.text.Normalizer;
 import java.time.LocalDate;
@@ -15,7 +12,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
-/** Persists display names, avatars, covers and personal details as one atomically replaced JSON document. */
+/**
+ * Display names, avatars, covers and personal details, cached in memory and persisted through {@link ProfileData}
+ * (by default one atomically replaced JSON document).
+ */
 public final class ProfileStore {
     public record Profile(String username, String displayName, String avatarFileId, String birthDate,
                           String gender, String bio, String coverFileId) {}
@@ -28,17 +28,16 @@ public final class ProfileStore {
     static final int MAX_BIO = 100;
     private static final LocalDate MIN_BIRTH_DATE = LocalDate.of(1900, 1, 1);
     private static final Set<String> GENDERS = Set.of("male", "female", "other");
-    private static final ObjectMapper JSON = new ObjectMapper();
-    private final Path file;
+    private final ProfileData data;
     private final Map<String, Profile> profiles = new LinkedHashMap<>();
 
     public ProfileStore(Path file) throws IOException {
-        this.file = file.toAbsolutePath().normalize();
-        Files.createDirectories(this.file.getParent());
-        if (Files.exists(this.file)) {
-            List<Profile> stored = JSON.readValue(this.file.toFile(), new TypeReference<List<Profile>>() {});
-            for (Profile profile : stored) profiles.put(profile.username(), profile);
-        }
+        this(new JsonProfileData(file));
+    }
+
+    ProfileStore(ProfileData data) throws IOException {
+        this.data = data;
+        replace(data.load());
     }
 
     /** Returns the stored profile, or a default one whose display name is the username. */
@@ -79,13 +78,7 @@ public final class ProfileStore {
                 changedDetail(change.gender(), current.gender()),
                 changedDetail(change.bio(), current.bio()),
                 change.coverFileId() == null ? current.coverFileId() : change.coverFileId());
-        Profile previous = profiles.put(username, updated);
-        try {
-            persist();
-        } catch (IOException e) {
-            if (previous == null) profiles.remove(username); else profiles.put(username, previous);
-            throw e;
-        }
+        commit(updated);
         return updated;
     }
 
@@ -147,7 +140,31 @@ public final class ProfileStore {
         return requested.isEmpty() ? null : requested;
     }
 
-    private void persist() throws IOException {
-        JsonFiles.writeAtomically(file, "profiles-", List.copyOf(profiles.values()));
+    /**
+     * Stores {@code profile} in memory and in the backend. On failure the previous state is restored and then
+     * replaced by what the backend holds, because it may have stored the change before failing.
+     */
+    private void commit(Profile profile) throws IOException {
+        Map<String, Profile> before = new LinkedHashMap<>(profiles);
+        profiles.put(profile.username(), profile);
+        try {
+            data.upsert(profile, List.copyOf(profiles.values()));
+        } catch (IOException e) {
+            profiles.clear();
+            profiles.putAll(before);
+            try {
+                replace(data.load());
+            } catch (IOException reloadFailure) {
+                e.addSuppressed(reloadFailure);
+                ChatServer.LOG.warning("Profile reload failed, cached profiles may be out of date: "
+                        + reloadFailure.getClass().getSimpleName() + ": " + reloadFailure.getMessage());
+            }
+            throw e;
+        }
+    }
+
+    private void replace(List<Profile> stored) {
+        profiles.clear();
+        for (Profile profile : stored) profiles.put(profile.username(), profile);
     }
 }
