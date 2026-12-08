@@ -4,9 +4,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.example.securechat.testsupport.LogCapture;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -94,6 +96,41 @@ abstract class UserStoreContract {
         assertEquals(1, outcomes.stream().filter(o -> o == UserStore.RegisterOutcome.CREATED).count());
         assertEquals(7, outcomes.stream().filter(o -> o == UserStore.RegisterOutcome.TAKEN).count());
         assertEquals(1, storedRows());
+    }
+
+    @Test
+    void failedReloadKeepsTheCacheAndIsLogged() throws IOException {
+        addUsers("an");
+        UserStore store = UserStore.open(failingAfterFirstLoad(data()));
+        LogCapture logs = LogCapture.attach(ChatServer.LOG);
+        try {
+            assertEquals(UserStore.RegisterOutcome.FAILED, store.register("dung", hash("Dung@123")));
+            assertTrue(logs.contains("Account reload failed"), logs.messages().toString());
+            assertTrue(logs.contains("IOException: simulated reload failure"), logs.messages().toString());
+        } finally {
+            logs.detach();
+        }
+
+        assertEquals(List.of("an"), store.usernames());
+    }
+
+    /** Loads once, so the store can open; after that both the write and the reload fail. */
+    private static UserData failingAfterFirstLoad(UserData real) {
+        return new UserData() {
+            private boolean loaded;
+
+            @Override
+            public Map<String, String> load() throws IOException {
+                if (loaded) throw new IOException("simulated reload failure");
+                loaded = true;
+                return real.load();
+            }
+
+            @Override
+            public void insert(String username, String encodedHash, Map<String, String> after) throws IOException {
+                throw new IOException("simulated write failure");
+            }
+        };
     }
 
     static String hash(String password) {

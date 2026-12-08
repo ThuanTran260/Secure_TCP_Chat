@@ -100,7 +100,7 @@ public final class UserStore {
                     data.insert(normalizedUsername, encodedHash, after);
                 } catch (IOException e) {
                     // The backend may have stored the account before failing, so ask it.
-                    reload(e);
+                    reload();
                     // Only the exception type and message; never the hash or a password.
                     String target = data instanceof PropertiesUserData ? "file" : "database";
                     ChatServer.LOG.warning("Account " + target + " write failed: "
@@ -114,11 +114,13 @@ public final class UserStore {
     }
 
     /** Replaces the cache with what the backend holds; keeps it if the backend cannot be read. */
-    private void reload(IOException writeFailure) {
+    private void reload() {
         try {
             users = new ConcurrentHashMap<>(normalizeKeys(data.load()));
-        } catch (IOException reloadFailure) {
-            writeFailure.addSuppressed(reloadFailure);
+        } catch (IOException e) {
+            // Nothing is thrown to the caller, so this line is the only trace of a stale cache.
+            ChatServer.LOG.warning("Account reload failed, cached accounts may be out of date: "
+                    + e.getClass().getSimpleName() + ": " + e.getMessage());
         }
     }
 
