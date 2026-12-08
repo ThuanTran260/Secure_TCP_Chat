@@ -37,9 +37,12 @@ public final class HistoryStore {
         return data.recent(conversationId, limit);
     }
 
+    /** Whether {@code id} names a conversation that can have history. */
+    static boolean isConversationId(String id) {
+        return ConversationIds.isLobby(id) || ConversationIds.isDm(id) || ConversationIds.isGroup(id);
+    }
+
     private static void requireConversationId(String id) {
-        if (!(ConversationIds.isLobby(id) || ConversationIds.isDm(id) || ConversationIds.isGroup(id))) {
-            throw new IllegalArgumentException("Invalid conversation id");
-        }
+        if (!isConversationId(id)) throw new IllegalArgumentException("Invalid conversation id");
     }
 }

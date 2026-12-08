@@ -328,7 +328,7 @@ Mặc định server lưu dữ liệu bằng file JSON. Chế độ MySQL (tùy 
    $env:CHAT_DB_PASSWORD = "<mật-khẩu-chatapp>"
    java -cp target/secure-tcp-chat.jar com.example.securechat.server.DbImportTool
    ```
-   Tham số tùy chọn: `--users` (mặc định `config/users.properties`), `--from` (`data`), `--to` (`data-mysql`), `--db-url`, `--db-user`.
+   Tham số tùy chọn: `--users` (mặc định `config/users.properties`), `--from` (`data`), `--to` (`data-mysql`), `--db-url`, `--db-user`. Nếu dùng `--to` khác mặc định, hãy chạy server với `--data <thư mục đó>`.
 
    Công cụ không thay đổi gì trong `data/` và file tài khoản; khi thất bại, nó báo cần xóa hoặc sửa gì. Nếu bị ngắt giữa chừng thì chạy lại: báo `Thư mục đích không trống` thì xóa thư mục đích rồi chạy tiếp, còn báo `Cơ sở dữ liệu đã có dữ liệu` nghĩa là lần trước đã nhập xong, **đừng xóa** thư mục đích.
 3. **Chạy server.** Bấm đúp `run-server-mysql.bat`, nhập mật khẩu keystore rồi mật khẩu MySQL (không hiện ký tự). Nếu đã đặt `CHAT_CERT_PASSWORD` hoặc `CHAT_DB_PASSWORD` thì script không hỏi mật khẩu tương ứng. Tham số thêm được chuyển cho server, ví dụ `run-server-mysql.bat --port 5001`. Script chỉ build khi chưa có jar, nên sau khi cập nhật code hãy chạy `mvn package -DskipTests` trước.

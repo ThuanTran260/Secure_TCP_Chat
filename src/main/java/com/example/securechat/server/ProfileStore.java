@@ -27,7 +27,7 @@ public final class ProfileStore {
     static final int MAX_DISPLAY_NAME = 30;
     static final int MAX_BIO = 100;
     private static final LocalDate MIN_BIRTH_DATE = LocalDate.of(1900, 1, 1);
-    private static final Set<String> GENDERS = Set.of("male", "female", "other");
+    static final Set<String> GENDERS = Set.of("male", "female", "other");
     private final ProfileData data;
     private final Map<String, Profile> profiles = new LinkedHashMap<>();
 

@@ -51,11 +51,19 @@ final class JsonFileIndex implements FileIndex {
         if (!ConversationIds.isValidFileId(fileId)) return Optional.empty();
         Path file = dir.resolve(fileId + SUFFIX);
         if (!Files.isRegularFile(file)) return Optional.empty();
-        FileStore.FileMeta meta = JSON.readValue(file.toFile(), FileStore.FileMeta.class);
+        FileStore.FileMeta meta = readMeta(fileId);
         if (!fileId.equals(meta.fileId())) return Optional.empty();
         Path content = dir.resolve(fileId + ".bin");
         long uploadedAt = Files.isRegularFile(content) ? Files.getLastModifiedTime(content).toMillis() : 0;
         return Optional.of(new FileStore.StoredFile(meta, uploadedAt));
+    }
+
+    /**
+     * The sidecar of a valid file id, as written. A file that cannot be read fails with a plain
+     * {@link IOException}, one that does not parse with a Jackson exception.
+     */
+    FileStore.FileMeta readMeta(String fileId) throws IOException {
+        return JSON.readValue(dir.resolve(fileId + SUFFIX).toFile(), FileStore.FileMeta.class);
     }
 
     /** Newest first, ties by file id. Unreadable or mismatched entries are skipped, not fatal. */

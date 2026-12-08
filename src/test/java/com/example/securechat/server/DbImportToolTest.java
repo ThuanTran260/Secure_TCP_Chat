@@ -13,6 +13,8 @@ import com.example.securechat.testsupport.MySqlTestDb;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -31,6 +33,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 @EnabledIfEnvironmentVariable(named = "CHAT_TEST_DB_URL", matches = ".+")
@@ -311,6 +315,46 @@ class DbImportToolTest {
     }
 
     @Test
+    void metadataThatIsADirectoryAbortsTheImport() throws IOException {
+        buildSource();
+        String id = UUID.randomUUID().toString();
+        Files.createDirectory(source.resolve("files").resolve(id + ".json"));
+
+        assertAbortsNaming(id + ".json");
+    }
+
+    /** A lock on Windows makes reads fail, which is an I/O error and not a damaged document. */
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void metadataThatCannotBeReadAbortsTheImport() throws IOException {
+        buildSource();
+        Path sidecar = source.resolve("files").resolve(photoId + ".json");
+
+        try (FileChannel channel = FileChannel.open(sidecar, StandardOpenOption.WRITE);
+                FileLock lock = channel.lock()) {
+            assertAbortsNaming(photoId + ".json");
+        }
+    }
+
+    @Test
+    void contentThatIsNotAFileAbortsTheImport() throws IOException {
+        buildSource();
+        Path content = source.resolve("files").resolve(photoId + ".bin");
+        Files.delete(content);
+        Files.createDirectory(content);
+
+        assertAbortsNaming(photoId + ".bin");
+    }
+
+    private void assertAbortsNaming(String fileName) throws IOException {
+        String failure = importFailure();
+
+        assertTrue(failure.startsWith("Không đọc được ") && failure.contains(fileName), failure);
+        assertDatabaseEmpty();
+        assertFalse(Files.exists(target));
+    }
+
+    @Test
     void sourceDirectoryUnchanged() throws IOException {
         buildSource();
         Path files = source.resolve("files");
@@ -396,7 +440,12 @@ class DbImportToolTest {
                 }));
 
         db = MySqlTestDb.open();
-        assertEquals(UNKNOWN_RESULT + target, failure.getMessage());
+        List<String> lines = failure.getMessage().lines().toList();
+        assertEquals(2, lines.size(), failure.getMessage());
+        assertEquals(UNKNOWN_RESULT + target, lines.get(0));
+        // Both why the import failed and why its result could not be checked.
+        assertTrue(lines.get(1).startsWith("Nguyên nhân: IOException: connection lost; "), lines.get(1));
+        assertTrue(lines.get(1).contains("SQLException"), lines.get(1));
         assertTrue(Files.exists(target.resolve("files").resolve(".store-id")));
         assertTrue(Files.exists(target.resolve("files").resolve(photoId + ".bin")));
     }

@@ -38,8 +38,7 @@ final class JsonHistoryData implements HistoryData {
             while ((line = reader.readLine()) != null) {
                 try {
                     ChatMessage m = JsonCodec.decode(line);
-                    // Chat messages and group notices are history; other lines in the file are not replayed.
-                    if (!"message".equals(m.getType()) && !"group_notice".equals(m.getType())) continue;
+                    if (!isReplayed(m)) continue;
                     if (!conversationId.equals(m.getTo())) continue;
                     if (tail.size() == limit) tail.removeFirst();
                     tail.addLast(m);
@@ -49,6 +48,11 @@ final class JsonHistoryData implements HistoryData {
             }
         }
         return List.copyOf(tail);
+    }
+
+    /** Chat messages and group notices are history; other lines in a file are not replayed. */
+    static boolean isReplayed(ChatMessage m) {
+        return "message".equals(m.getType()) || "group_notice".equals(m.getType());
     }
 
     /** The file that holds {@code conversationId}, whether or not it exists yet. */

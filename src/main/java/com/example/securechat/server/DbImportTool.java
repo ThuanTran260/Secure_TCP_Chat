@@ -4,6 +4,7 @@ import com.example.securechat.model.ChatMessage;
 import com.example.securechat.model.ConversationIds;
 import com.example.securechat.model.InvalidMessageException;
 import com.example.securechat.model.JsonCodec;
+import com.fasterxml.jackson.core.JacksonException;
 import java.io.BufferedReader;
 import java.io.FileDescriptor;
 import java.io.FileOutputStream;
@@ -13,8 +14,10 @@ import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -29,7 +32,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.UUID;
@@ -46,7 +48,6 @@ public final class DbImportTool {
     private static final String UNREADABLE = "Không đọc được ";
     private static final String UNKNOWN_RESULT =
             "Không rõ việc nhập đã hoàn tất hay chưa; kiểm tra cơ sở dữ liệu trước khi xóa ";
-    private static final Set<String> GENDERS = Set.of("male", "female", "other");
 
     private DbImportTool() {}
 
@@ -175,7 +176,10 @@ public final class DbImportTool {
             try {
                 stored = committedStoreId(db);
             } catch (IOException | RuntimeException unknown) {
-                IOException failure = new IOException(UNKNOWN_RESULT + targetData, e);
+                StringBuilder causes = new StringBuilder(describe(e)).append("; ").append(describe(unknown));
+                for (Throwable suppressed : e.getSuppressed()) causes.append("; ").append(suppressed);
+                IOException failure =
+                        new IOException(UNKNOWN_RESULT + targetData + "\nNguyên nhân: " + causes, e);
                 failure.addSuppressed(unknown);
                 throw failure;
             }
@@ -307,7 +311,7 @@ public final class DbImportTool {
         Map<String, GroupStore.Group> groups = new LinkedHashMap<>();
         if (present(groupsFile)) {
             for (GroupStore.Group group : readDocument(groupsFile, () -> new JsonGroupData(groupsFile).load())) {
-                if (!ConversationIds.isGroup(group.id())) {
+                if (!GroupStore.hasValidId(group)) {
                     throw new IOException(groupsFile + " có mã nhóm không hợp lệ");
                 }
                 groups.put(group.id(), group);
@@ -327,7 +331,7 @@ public final class DbImportTool {
 
         return new Source(users, List.copyOf(profiles.values()), List.copyOf(friendships), List.copyOf(requests),
                 List.copyOf(groups.values()), messages, files,
-                Files.exists(dir.resolve(ServerMain.FRIENDS_SEEDED)), warnings);
+                present(dir.resolve(ServerMain.FRIENDS_SEEDED)), warnings);
     }
 
     /** False only when the path is surely absent; one that cannot be examined must not pass for no data. */
@@ -346,9 +350,13 @@ public final class DbImportTool {
         try {
             return reading.read();
         } catch (IOException | RuntimeException e) {
-            // The type only: a parser message can quote the document.
-            throw new IOException(UNREADABLE + file + " (" + e.getClass().getSimpleName() + ")", e);
+            throw unreadable(file, e);
         }
+    }
+
+    /** Names the file and the failure type only: a parser message can quote the document. */
+    private static IOException unreadable(Path file, Exception e) {
+        return new IOException(UNREADABLE + file + " (" + e.getClass().getSimpleName() + ")", e);
     }
 
     /** The lines the JSON server replays, in file order, so each conversation keeps its order. */
@@ -378,17 +386,16 @@ public final class DbImportTool {
                         continue;
                     }
                     String to = message.getTo();
-                    if (!"message".equals(message.getType()) && !"group_notice".equals(message.getType())) {
+                    if (!JsonHistoryData.isReplayed(message)) {
                         otherType++;
-                    } else if (!(ConversationIds.isLobby(to) || ConversationIds.isDm(to)
-                            || ConversationIds.isGroup(to)) || !history.fileFor(to).equals(file)) {
+                    } else if (!HistoryStore.isConversationId(to) || !history.fileFor(to).equals(file)) {
                         misplaced++;
                     } else {
                         messages.add(new Line(to, message));
                     }
                 }
             } catch (IOException e) {
-                throw new IOException(UNREADABLE + file + " (" + e.getClass().getSimpleName() + ")", e);
+                throw unreadable(file, e);
             }
         }
         warn(warnings, damaged, "dòng lịch sử bị hỏng");
@@ -408,22 +415,36 @@ public final class DbImportTool {
         Set<String> ids = index.ids();
         int dangling = 0;
         int damaged = 0;
+        // Only a document that does not parse is left out. Any other read failure may pass, so it stops the
+        // import: a file skipped now could not be imported later into the then used database.
         for (String id : ids) {
-            Optional<FileStore.StoredFile> entry;
+            FileStore.FileMeta meta;
             try {
-                entry = index.find(id);
-            } catch (IOException | RuntimeException e) {
-                entry = Optional.empty();
+                meta = index.readMeta(id);
+            } catch (JacksonException e) {
+                meta = null;
+            } catch (IOException e) {
+                throw unreadable(dir.resolve(id + ".json"), e);
+            }
+            if (meta == null || !id.equals(meta.fileId()) || meta.conversationId() == null
+                    || meta.uploader() == null || meta.fileName() == null) {
+                damaged++;
+                continue;
             }
             Path content = dir.resolve(id + ".bin");
-            if (entry.isEmpty() || entry.get().meta().conversationId() == null
-                    || entry.get().meta().uploader() == null || entry.get().meta().fileName() == null) {
-                damaged++;
-            } else if (!Files.isRegularFile(content)) {
+            BasicFileAttributes attributes;
+            try {
+                attributes = Files.readAttributes(content, BasicFileAttributes.class);
+            } catch (NoSuchFileException absent) {
                 dangling++;
-            } else {
-                files.add(new Attachment(entry.get(), content));
+                continue;
+            } catch (IOException e) {
+                throw unreadable(content, e);
             }
+            if (!attributes.isRegularFile()) throw new IOException(UNREADABLE + content + " (không phải file)");
+            // The upload time, as the JSON index tells it.
+            files.add(new Attachment(
+                    new FileStore.StoredFile(meta, attributes.lastModifiedTime().toMillis()), content));
         }
         int orphans = 0;
         try (var paths = Files.list(dir)) {
@@ -489,7 +510,7 @@ public final class DbImportTool {
             }
         }
         for (ProfileStore.Profile profile : source.profiles()) {
-            if (profile.displayName() == null || (profile.gender() != null && !GENDERS.contains(profile.gender()))
+            if (profile.displayName() == null || (profile.gender() != null && !ProfileStore.GENDERS.contains(profile.gender()))
                     || !isDate(profile.birthDate())) {
                 throw new IOException("profiles.json có hồ sơ không hợp lệ của " + profile.username());
             }

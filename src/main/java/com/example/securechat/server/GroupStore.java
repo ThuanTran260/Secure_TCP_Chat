@@ -144,9 +144,14 @@ public final class GroupStore {
     private List<Group> loadValid() throws IOException {
         List<Group> stored = data.load();
         for (Group group : stored) {
-            if (!ConversationIds.isGroup(group.id())) throw new IOException("Invalid stored group id");
+            if (!hasValidId(group)) throw new IOException("Invalid stored group id");
         }
         return stored;
+    }
+
+    /** Whether a stored group may be loaded at all. */
+    static boolean hasValidId(Group group) {
+        return ConversationIds.isGroup(group.id());
     }
 
     private void replace(List<Group> stored) {
