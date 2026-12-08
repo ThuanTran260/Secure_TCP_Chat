@@ -99,6 +99,28 @@ class DatabaseTest {
         assertTrue(refused.getMessage().contains("profiles"), refused.getMessage());
     }
 
+    /** Here the missing table cannot even be created, so MySQL reports the mismatch before any check runs. */
+    @Test
+    void tableThatBreaksAForeignKeyIsAMismatch() throws IOException {
+        schemaBroken = true;
+        execute("DROP TABLE profiles");
+        execute("ALTER TABLE users RENAME COLUMN username TO login");
+        db.close();
+
+        IOException refused = assertThrows(IOException.class, DatabaseTest::openAgain);
+        assertTrue(refused.getMessage().startsWith(MISMATCH), refused.getMessage());
+    }
+
+    @Test
+    void renamedMetaColumnIsAMismatch() throws IOException {
+        schemaBroken = true;
+        execute("ALTER TABLE server_meta RENAME COLUMN value TO val");
+        db.close();
+
+        IOException refused = assertThrows(IOException.class, DatabaseTest::openAgain);
+        assertTrue(refused.getMessage().startsWith(MISMATCH), refused.getMessage());
+    }
+
     @Test
     void newerSchemaVersionRefused() throws IOException {
         schemaBroken = true;

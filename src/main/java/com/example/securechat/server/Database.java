@@ -9,6 +9,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.Properties;
+import java.util.Set;
 
 /**
  * One MySQL database owned by one server: a small connection pool, plus a named lock held for the
@@ -18,6 +19,11 @@ public final class Database implements AutoCloseable {
     private static final String CONNECT_FAILED = "Không thể kết nối MySQL: ";
     private static final String BUSY = "Đã có một server khác đang dùng cơ sở dữ liệu này";
     private static final String LOCK_NAME = "CONCAT(DATABASE(), '.securechat-server')";
+    /**
+     * MySQL errors that an existing table of the wrong shape causes while the schema is set up: unknown
+     * column (1054, 1072) and a foreign key that cannot be built on it (1215, 1822, 1824, 3734, 3780).
+     */
+    private static final Set<Integer> SCHEMA_ERRORS = Set.of(1054, 1072, 1215, 1822, 1824, 3734, 3780);
 
     /** Work done on one connection. */
     @FunctionalInterface
@@ -47,9 +53,9 @@ public final class Database implements AutoCloseable {
         try {
             lock = takeLock(url, user, password);
             try (Connection c = pool.getConnection()) {
-                Schema.ensure(c);
+                ensureSchema(c);
             } catch (SQLException e) {
-                throw new IOException(Schema.MISMATCH + describe(e), e);
+                throw new IOException(CONNECT_FAILED + describe(e), e);
             }
             opened = true;
             return new Database(pool, lock);
@@ -59,6 +65,16 @@ public final class Database implements AutoCloseable {
                 closeQuietly(lock);
                 pool.close();
             }
+        }
+    }
+
+    /** Creates and checks the tables; only a failure the tables themselves cause is called a mismatch. */
+    static void ensureSchema(Connection c) throws IOException {
+        try {
+            Schema.ensure(c);
+        } catch (SQLException e) {
+            String prefix = SCHEMA_ERRORS.contains(e.getErrorCode()) ? Schema.MISMATCH : CONNECT_FAILED;
+            throw new IOException(prefix + describe(e), e);
         }
     }
 
