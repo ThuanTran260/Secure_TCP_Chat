@@ -346,7 +346,7 @@ Mặc định server lưu dữ liệu bằng file JSON. Chế độ MySQL (tùy 
 **Lỗi `Public Key Retrieval is not allowed`:** bật SSL trên MySQL Server. Chỉ khi MySQL chạy ngay trên máy này, có thể thay bằng cách thêm `allowPublicKeyRetrieval=true` vào `--db-url` (giữ dấu ngoặc kép):
 
 ```powershell
-.un-server-mysql.bat --db-url "jdbc:mysql://localhost:3306/securechat?allowPublicKeyRetrieval=true"
+.\run-server-mysql.bat --db-url "jdbc:mysql://localhost:3306/securechat?allowPublicKeyRetrieval=true"
 ```
 
 ## Ghi công emoji
