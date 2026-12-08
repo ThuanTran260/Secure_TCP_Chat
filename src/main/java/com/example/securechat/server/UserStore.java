@@ -137,4 +137,7 @@ public final class UserStore {
     }
 
     public List<String> usernames() { return users.keySet().stream().sorted().toList(); }
+
+    /** A copy of every account, username to encoded hash, for moving them to another backend. */
+    Map<String, String> encodedHashes() { return Map.copyOf(users); }
 }

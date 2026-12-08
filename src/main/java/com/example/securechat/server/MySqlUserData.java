@@ -28,12 +28,19 @@ final class MySqlUserData implements UserData {
 
     @Override
     public void insert(String username, String encodedHash, Map<String, String> after) throws IOException {
+        insertAll(Map.of(username, encodedHash));
+    }
+
+    /** Stores several new accounts, all or none. */
+    void insertAll(Map<String, String> usernameToEncoded) throws IOException {
         db.inTransaction(c -> {
             try (PreparedStatement insert = c.prepareStatement(
                     "INSERT INTO users (username, password_hash) VALUES (?, ?)")) {
-                insert.setString(1, username);
-                insert.setString(2, encodedHash);
-                insert.executeUpdate();
+                for (Map.Entry<String, String> account : usernameToEncoded.entrySet()) {
+                    insert.setString(1, account.getKey());
+                    insert.setString(2, account.getValue());
+                    insert.executeUpdate();
+                }
             }
             return null;
         });
