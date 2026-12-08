@@ -10,6 +10,8 @@ import java.util.List;
 final class JsonFriendData implements FriendData {
     private static final ObjectMapper JSON = new ObjectMapper();
     private final Path file;
+    /** Set once the file has been read or written; from then on a missing file is a failure, not "no data". */
+    private boolean seen;
 
     JsonFriendData(Path file) throws IOException {
         this.file = file.toAbsolutePath().normalize();
@@ -18,8 +20,9 @@ final class JsonFriendData implements FriendData {
 
     @Override
     public FriendStore.Snapshot load() throws IOException {
-        if (!Files.exists(file)) return new FriendStore.Snapshot(List.of(), List.of());
+        if (!seen && !Files.exists(file)) return new FriendStore.Snapshot(List.of(), List.of());
         FriendStore.Snapshot stored = JSON.readValue(file.toFile(), FriendStore.Snapshot.class);
+        seen = true;
         return new FriendStore.Snapshot(
                 stored.friendships() != null ? stored.friendships() : List.of(),
                 stored.requests() != null ? stored.requests() : List.of());
@@ -28,5 +31,6 @@ final class JsonFriendData implements FriendData {
     @Override
     public void write(FriendDelta delta, FriendStore.Snapshot after) throws IOException {
         JsonFiles.writeAtomically(file, "friends-", after);
+        seen = true;
     }
 }
