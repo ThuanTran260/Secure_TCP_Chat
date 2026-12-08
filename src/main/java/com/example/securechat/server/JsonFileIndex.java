@@ -58,6 +58,12 @@ final class JsonFileIndex implements FileIndex {
         return Optional.of(new FileStore.StoredFile(meta, uploadedAt));
     }
 
+    @Override
+    public boolean stored(String fileId) throws IOException {
+        // A write is over when insert returns, so the ordinary lookup is already final.
+        return find(fileId).isPresent();
+    }
+
     /**
      * The sidecar of a valid file id, as written. A file that cannot be read fails with a plain
      * {@link IOException}, one that does not parse with a Jackson exception.

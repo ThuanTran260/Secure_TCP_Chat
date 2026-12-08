@@ -98,6 +98,19 @@ class ChatServerStorageFailureTest extends ServerFeatureTestSupport {
         assertWarned("File lookup failed", "Exception: ");
     }
 
+    @Test void refusedUploadIsNotLoggedAsAStorageFailure() throws Exception {
+        RawTlsClient an = loginReady("an");
+        String id = UUID.randomUUID().toString();
+        an.send(ChatMessage.fileStart(id, "lobby", "short.bin", "application/octet-stream", BYTES.length + 1, "file"));
+        an.send(ChatMessage.fileChunk(id, 0, Base64.getEncoder().encodeToString(BYTES)));
+
+        an.send(ChatMessage.fileEnd(id));
+
+        // The server logs before it replies, so a warning would be here by now.
+        assertEquals(id, error(an, "FILE_INVALID").getFileId());
+        assertFalse(log.contains("File upload failed"), log.messages().toString());
+    }
+
     /** A directory where the history file belongs makes every append to the conversation fail. */
     private Path blockHistory(String conversationId) throws IOException {
         return Files.createDirectory(new JsonHistoryData(dataDir.resolve("history")).fileFor(conversationId));

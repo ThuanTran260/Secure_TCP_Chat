@@ -15,6 +15,12 @@ interface FileIndex {
 
     Optional<FileStore.StoredFile> find(String fileId) throws IOException;
 
+    /**
+     * Whether the id has an entry, asked to settle an insert that reported a failure. The answer must be final:
+     * an insert that is still being committed or rolled back is waited for.
+     */
+    boolean stored(String fileId) throws IOException;
+
     /** Entries of one conversation, newest first, at most {@code limit}. */
     List<FileStore.StoredFile> list(String conversationId, int limit) throws IOException;
 

@@ -54,11 +54,14 @@ final class MySqlHistoryData implements HistoryData {
         }
     }
 
-    /** Whether one of the newest rows of the conversation holds exactly this payload. */
+    /**
+     * Whether one of the newest rows of the conversation holds exactly this payload. A locking read, which waits
+     * for an insert still being committed or rolled back, so that the answer is final.
+     */
     private boolean isRecent(String conversationId, String payload) throws IOException {
-        return db.query(c -> {
+        return db.inTransaction(c -> {
             try (PreparedStatement select = c.prepareStatement(
-                    "SELECT payload FROM messages WHERE conversation_id = ? ORDER BY id DESC LIMIT 20")) {
+                    "SELECT payload FROM messages WHERE conversation_id = ? ORDER BY id DESC LIMIT 20 FOR UPDATE")) {
                 select.setString(1, conversationId);
                 try (ResultSet rows = select.executeQuery()) {
                     while (rows.next()) {

@@ -12,6 +12,7 @@ import com.example.securechat.testsupport.MySqlTestDb;
 import java.io.IOException;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -88,6 +89,24 @@ class MySqlHistoryStoreTest extends HistoryStoreContract {
                 open().recent("lobby", 50).stream().map(ChatMessage::getContent).toList());
         assertTrue(log.contains("connection lost after commit"), log.messages().toString());
         assertFalse(log.contains("Chào"), log.messages().toString());
+    }
+
+    /** The server may still be committing when the client gives up; the check has to wait for the outcome. */
+    @Test
+    void appendStillCommittingSucceeds() throws Exception {
+        List<Thread> commits = new ArrayList<>();
+        HistoryStore store = new HistoryStore(new MySqlHistoryData(db, (database, work) -> {
+            commits.add(MySqlTestDb.commitLater(work, Duration.ofSeconds(1)));
+            throw new IOException("read timed out");
+        }));
+        try {
+            store.append("lobby", ChatMessage.chatIn("lobby", 1, "an", "chậm", 1));
+
+            assertEquals(List.of("chậm"),
+                    open().recent("lobby", 50).stream().map(ChatMessage::getContent).toList());
+        } finally {
+            for (Thread commit : commits) commit.join();
+        }
     }
 
     /** Only the very same message counts: an older one with the same text does not hide a lost message. */

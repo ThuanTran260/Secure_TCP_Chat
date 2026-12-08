@@ -10,6 +10,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Duration;
 
 /** The throwaway MySQL database behind the tests gated on {@code CHAT_TEST_DB_URL}. */
 public final class MySqlTestDb {
@@ -71,6 +72,30 @@ public final class MySqlTestDb {
             }
             return null;
         });
+    }
+
+    /**
+     * Runs {@code work} on its own connection now and commits it only after {@code delay}, like a commit the
+     * server is still carrying out after the client gave up on it. Join the returned thread before the test ends.
+     */
+    public static Thread commitLater(Database.SqlWork<?> work, Duration delay) throws IOException {
+        try {
+            Connection c = DriverManager.getConnection(url(), user(), new String(password()));
+            c.setAutoCommit(false);
+            work.run(c);
+            Thread commit = new Thread(() -> {
+                try (c) {
+                    Thread.sleep(delay.toMillis());
+                    c.commit();
+                } catch (SQLException | InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+            }, "late-commit");
+            commit.start();
+            return commit;
+        } catch (SQLException e) {
+            throw new IOException(e.getClass().getSimpleName() + ": " + e.getMessage(), e);
+        }
     }
 
     /** Throws unless the database named in {@code url} ends with {@code _test}. */

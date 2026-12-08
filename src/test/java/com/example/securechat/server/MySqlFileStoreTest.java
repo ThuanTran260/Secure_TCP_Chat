@@ -9,6 +9,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.example.securechat.testsupport.MySqlTestDb;
 import java.io.IOException;
 import java.nio.file.Files;
+import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
@@ -76,21 +78,39 @@ class MySqlFileStoreTest extends FileStoreContract {
         }
     }
 
+    /** The server may still be committing when the client gives up; the check has to wait for the outcome. */
+    @Test
+    void insertStillCommittingKeepsTheFile() throws Exception {
+        List<Thread> commits = new ArrayList<>();
+        FileStore store = new FileStore(dir, new ForwardingFileIndex(index()) {
+            @Override public void insert(FileStore.FileMeta meta, long uploadedAt) throws IOException {
+                commits.add(MySqlTestDb.commitLater(c -> {
+                    MySqlFileIndex.insertRow(c, meta, uploadedAt);
+                    return null;
+                }, Duration.ofSeconds(1)));
+                throw new IOException("read timed out");
+            }
+        });
+        try {
+            FileStore.FileMeta meta = upload(store, meta(DM, "a.png"));
+
+            assertEquals(Optional.of(meta), open().meta(meta.fileId()));
+        } finally {
+            for (Thread commit : commits) commit.join();
+        }
+    }
+
     /** With neither answer the content stays; the next start sets it aside if there is no row. */
     @Test
     void failedInsertAndLookupKeepTheContent() throws IOException {
         FileStore.FileMeta meta = meta(DM, "a.png");
         FileStore store = new FileStore(dir, new ForwardingFileIndex(index()) {
-            private boolean broken;
-
-            @Override public void insert(FileStore.FileMeta stored, long uploadedAt) throws IOException {
-                broken = true;
+            @Override public void insert(FileStore.FileMeta refused, long uploadedAt) throws IOException {
                 throw new IOException("insert refused");
             }
 
-            @Override public Optional<FileStore.StoredFile> find(String fileId) throws IOException {
-                if (broken) throw new IOException("lookup refused");
-                return super.find(fileId);
+            @Override public boolean stored(String fileId) throws IOException {
+                throw new IOException("lookup refused");
             }
         });
 

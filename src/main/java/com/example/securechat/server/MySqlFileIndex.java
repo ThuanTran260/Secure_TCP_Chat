@@ -62,6 +62,21 @@ final class MySqlFileIndex implements FileIndex {
         });
     }
 
+    /** A locking read, which waits for an insert in progress. Downloads use {@link #find}, which takes no lock. */
+    @Override
+    public boolean stored(String fileId) throws IOException {
+        if (!ConversationIds.isValidFileId(fileId)) return false;
+        return db.inTransaction(c -> {
+            try (PreparedStatement select = c.prepareStatement(
+                    "SELECT 1 FROM files WHERE file_id = ? FOR UPDATE")) {
+                select.setString(1, fileId);
+                try (ResultSet row = select.executeQuery()) {
+                    return row.next();
+                }
+            }
+        });
+    }
+
     @Override
     public List<FileStore.StoredFile> list(String conversationId, int limit) throws IOException {
         return db.query(c -> {

@@ -293,6 +293,10 @@ abstract class FileStoreContract {
             return target.find(fileId);
         }
 
+        @Override public boolean stored(String fileId) throws IOException {
+            return target.stored(fileId);
+        }
+
         @Override public List<FileStore.StoredFile> list(String conversationId, int limit) throws IOException {
             return target.list(conversationId, limit);
         }

@@ -19,6 +19,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.logging.Level;
 
 /** Handles attachment control messages without blocking a session reader on downloads. */
 public final class FileTransfers {
@@ -183,7 +184,9 @@ public final class FileTransfers {
             }
             ChatServer.LOG.info("[INFO] File " + meta.fileId() + " uploaded by client " + session.id() + " (" + meta.size() + " bytes)");
         } catch (IllegalArgumentException | IllegalStateException | IOException e) {
-            ChatServer.LOG.warning("File upload failed: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+            // Storage fails with IOException; the other types refuse what the client sent.
+            ChatServer.LOG.log(e instanceof IOException ? Level.WARNING : Level.FINE,
+                    "File upload failed: " + e.getClass().getSimpleName() + ": " + e.getMessage());
             abort(session.id());
             // An end naming another file cuts off an upload whose own chunks may still be on the way.
             if (upload != null && !upload.metadata().fileId().equals(message.getFileId())) {

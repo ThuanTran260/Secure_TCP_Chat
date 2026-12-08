@@ -161,7 +161,7 @@ public final class FileStore {
             keep = true;
         } catch (IOException e) {
             try {
-                keep = index.find(meta.fileId()).isPresent();
+                keep = index.stored(meta.fileId());
             } catch (IOException | RuntimeException lookup) {
                 // Unknown: keep the content. The next start sets it aside if there is no entry.
                 keep = true;
