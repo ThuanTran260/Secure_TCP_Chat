@@ -127,7 +127,7 @@ Trên màn hình đăng nhập của giao diện, chọn **Chưa có tài khoả
 
 ## 9. Kiểm thử
 
-Chạy toàn bộ **750 test** tự động (đếm từ `target/surefire-reports` sau `mvn -q test` trên nhánh `feat/zalo-social`; dùng `mvn -q clean test` để xóa báo cáo cũ trước khi đếm), gồm test hội thoại, media, client, 11 tiêu chí đầu-cuối, tính năng bạn bè/hồ sơ, nhóm và lưu trữ MySQL. Không đặt biến môi trường MySQL thì **107 test MySQL được bỏ qua** (643 test chạy); đặt đủ ba biến bên dưới thì cả 750 test chạy, không bỏ qua test nào:
+Chạy toàn bộ **799 test** tự động (đếm từ `target/surefire-reports` sau `mvn -q test` trên nhánh `feat/zalo-social`; dùng `mvn -q clean test` để xóa báo cáo cũ trước khi đếm), gồm test hội thoại, media, client, 11 tiêu chí đầu-cuối, tính năng bạn bè/hồ sơ, nhóm và lưu trữ MySQL. Không đặt biến môi trường MySQL thì **132 test MySQL được bỏ qua** (667 test chạy); đặt đủ ba biến bên dưới thì cả 799 test chạy, không bỏ qua test nào:
 
 ```powershell
 mvn -q test
@@ -279,7 +279,7 @@ Phân công agent và các quyết định tích hợp nằm tại [`docs/agent-
 
 **Kiểm thử**
 
-- `mvn -q test` trên nhánh này: **750 test, 0 failure** (đếm từ `target/surefire-reports`), trong đó 107 test MySQL được bỏ qua khi không đặt biến `CHAT_TEST_DB_*` và không test nào bị bỏ qua khi đặt đủ; khớp với con số ở mục 9.
+- `mvn -q test` trên nhánh này: **799 test, 0 failure** (đếm từ `target/surefire-reports`), trong đó 132 test MySQL được bỏ qua khi không đặt biến `CHAT_TEST_DB_*` và không test nào bị bỏ qua khi đặt đủ; khớp với con số ở mục 9.
 - Test mới cho tính năng này: `ChatServerFriendTest`, `ChatServerProfileTest`, `ChatClientExtTest`, `ChatStateTest`, `AvatarImagesTest`.
 - Chưa kiểm tra bằng tay: các thao tác GUI của kết bạn, hủy kết bạn, đăng xuất, tìm kiếm và hồ sơ. Trạng thái nằm tại [`docs/acceptance-zalo.md`](docs/acceptance-zalo.md) (**Chờ kiểm tra thủ công**).
 
@@ -343,7 +343,7 @@ Mặc định server lưu dữ liệu bằng file JSON. Chế độ MySQL (tùy 
 
    Công cụ không thay đổi gì trong `data/` và file tài khoản; khi thất bại, nó báo cần xóa hoặc sửa gì. Nếu bị ngắt giữa chừng thì chạy lại: báo `Thư mục đích không trống` thì xóa thư mục đích rồi chạy tiếp, còn báo `Cơ sở dữ liệu đã có dữ liệu` nghĩa là lần trước đã nhập xong, **đừng xóa** thư mục đích.
 3. **Chạy server.** Bấm đúp `run-server-mysql.bat`, nhập mật khẩu keystore rồi mật khẩu MySQL (không hiện ký tự). Nếu đã đặt `CHAT_CERT_PASSWORD` hoặc `CHAT_DB_PASSWORD` thì script không hỏi mật khẩu tương ứng. Tham số thêm được chuyển cho server, ví dụ `run-server-mysql.bat --port 5001`. Script chỉ build khi chưa có jar, nên sau khi cập nhật code hãy chạy `mvn package -DskipTests` trước.
-   - Khi bảng `users` còn trống, server nạp các tài khoản trong `config/users.properties` (giữ nguyên hash). Sau đó tài khoản chỉ nằm trong database: sửa file này không còn tác dụng, và tài khoản đăng ký mới không được ghi vào file.
+   - Khi bảng `users` còn trống, server nạp các tài khoản trong `config/users.properties` (giữ nguyên hash). Sau đó tài khoản chỉ nằm trong database: sửa file này không còn tác dụng, và tài khoản đăng ký mới không được ghi vào file. Nếu thiếu `config/users.properties` ở lần chạy MySQL đầu tiên, database khởi động mà không có tài khoản nào.
    - Mật khẩu MySQL chỉ đọc từ biến môi trường `CHAT_DB_PASSWORD`; thiếu biến này server báo `Thiếu CHAT_DB_PASSWORD`.
 4. **Xem ERD** (sơ đồ quan hệ giữa các bảng): sau khi server đã chạy ít nhất một lần, trong Workbench chọn **Database → Reverse Engineer** rồi chọn `securechat`.
 
@@ -352,7 +352,7 @@ Mặc định server lưu dữ liệu bằng file JSON. Chế độ MySQL (tùy 
 - **Không sửa bảng khi server đang chạy**: server giữ một phần dữ liệu trong bộ nhớ.
 - Database và `data-mysql/` là **một cặp**: sao lưu và khôi phục **cùng nhau**. Khi khôi phục database, chép đúng `data-mysql/files/` của lần sao lưu đó vào chỗ cũ **trước khi** chạy server.
 - Chế độ MySQL dùng thư mục riêng. Server từ chối chạy (`Thư mục dữ liệu không khớp với cơ sở dữ liệu: ...`) khi thư mục không thuộc database đang dùng; chế độ JSON cũng từ chối thư mục đã dùng cho MySQL. Đừng xóa hay sửa `data-mysql/files/.store-id`.
-- File `.bin` mà database không biết (ví dụ sau khi khôi phục database cũ hơn) được **chuyển** vào `data-mysql/files/orphaned/`, không bị xóa. Kiểm tra xong thì xóa bằng tay.
+- File `.bin` mà database không biết (ví dụ sau khi khôi phục database cũ hơn) được **chuyển** vào `data-mysql/files/orphaned/`, không bị xóa. Chế độ JSON cũng chuyển file `.bin` không có metadata vào `data/files/orphaned/`. Kiểm tra xong thì xóa bằng tay.
 - Chuyển lại chế độ JSON (`run-server.bat`) thì server dùng `data/` và dữ liệu JSON cũ; những gì tạo trong chế độ MySQL không có ở đó.
 - Mỗi database chỉ cho một server: server thứ hai báo `Đã có một server khác đang dùng cơ sở dữ liệu này`.
 

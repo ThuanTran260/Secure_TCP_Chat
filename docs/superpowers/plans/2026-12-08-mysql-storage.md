@@ -28,7 +28,7 @@
 2. **MySQL database pointed at the wrong data directory** (copied DB, new laptop, `--data` typo) → refuse with `Thư mục dữ liệu không khớp với cơ sở dữ liệu: <dir>` instead of serving rows whose bytes are missing. Tests: Task 8 `mismatchedDataDirRefused`, `nonEmptyUnboundDirRefused`.
 3. **Commit reached MySQL but the driver reported failure** (network blip) → after any failed write the store reloads from the database, so memory equals the DB. Tests: Task 3 `ambiguousCommitLeavesCacheEqualToDatabase` (and the same in Tasks 2, 4, 5).
 4. **Table changed by hand in Workbench** (column dropped/renamed, schema version bumped) → refuse to start with `Cấu trúc cơ sở dữ liệu không khớp: <detail>`. Test: Task 1 `droppedColumnRefused`.
-5. **Crash between moving a `.bin` into place and inserting its row, or between deleting the row and the `.bin`** → orphan `.bin` files are removed at start; a row whose `.bin` is gone is hidden and counted in a warning, never auto-deleted. Test: Task 7 `orphanBinSweptAtStart`, `rowWithoutBinHidden`.
+5. **Crash between moving a `.bin` into place and inserting its row, or between deleting the row and the `.bin`** → orphan `.bin` files are moved to `files/orphaned/` at start, not removed; a row whose `.bin` is gone is hidden and counted in a warning, never auto-deleted. Test: Task 7 `orphanBinSweptAtStart`, `rowWithoutBinHidden`.
 
 ---
 

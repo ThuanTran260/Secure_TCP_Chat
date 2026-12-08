@@ -92,15 +92,15 @@ Ghi kết quả vào cuối từng bước và vào cột GUI của hàng tươn
 
 ## Lưu trữ MySQL
 
-Ngày kiểm tra tự động: **08/12/2026**. Môi trường: Windows x64, JDK 24.0.2, Maven 3.9.12. Test MySQL chạy trên database `securechat_test` của MySQL cục bộ; database `securechat` không được dùng.
+Ngày kiểm tra tự động: **09/12/2026**. Môi trường: Windows x64, JDK 24.0.2, Maven 3.9.12. Test MySQL chạy trên database `securechat_test` của MySQL cục bộ; database `securechat` không được dùng.
 
 | Lệnh / phạm vi | Kết quả |
 | --- | --- |
-| `mvn -q clean test`, không đặt `CHAT_TEST_DB_*` | **750 test, 0 failure, 0 error, 107 skipped** (toàn bộ test MySQL), 643 test chạy |
-| `mvn -q clean test`, có `CHAT_TEST_DB_*` | **750 test, 0 failure, 0 error, 0 skipped** |
-| Sáu lớp `MySql*StoreTest` (kế thừa các lớp `*Contract` dùng chung với chế độ JSON) | 50/50 PASS |
-| `DatabaseTest`, `StorageTest`, `MySqlServerTest`, `ServerMainImportTest` | 11 + 14 + 2 + 4 test PASS |
-| `DbImportToolTest` | 26/26 PASS |
+| `mvn -q clean test`, không đặt `CHAT_TEST_DB_*` | **799 test, 0 failure, 0 error, 132 skipped** (toàn bộ test MySQL), 667 test chạy |
+| `mvn -q clean test`, có `CHAT_TEST_DB_*` | **799 test, 0 failure, 0 error, 0 skipped** |
+| Sáu lớp `MySql*StoreTest` (kế thừa các lớp `*Contract` dùng chung với chế độ JSON) | 66/66 PASS |
+| `DatabaseTest`, `StorageTest`, `MySqlServerTest`, `ServerMainImportTest` | 13 + 15 + 2 + 8 test PASS |
+| `DbImportToolTest` | 28/28 PASS |
 | `mvn -q -DskipTests package` | PASS; `target/secure-tcp-chat.jar` có đủ `com/mysql/cj/jdbc/Driver.class`, `com/zaxxer/hikari/HikariDataSource.class` và `securechat/schema.sql` (đếm được 3) |
 
 ### Kiểm tra thủ công trên MySQL
