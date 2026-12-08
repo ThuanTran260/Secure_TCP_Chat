@@ -1,0 +1,67 @@
+package com.example.securechat.server;
+
+import java.io.IOException;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
+
+/** Friendships and requests in the {@code friendships} and {@code friend_requests} tables. */
+final class MySqlFriendData implements FriendData {
+    private final Database db;
+
+    MySqlFriendData(Database db) {
+        this.db = db;
+    }
+
+    @Override
+    public FriendStore.Snapshot load() throws IOException {
+        return db.query(c -> {
+            List<FriendStore.Friendship> friendships = new ArrayList<>();
+            try (PreparedStatement select = c.prepareStatement(
+                            "SELECT user_a, user_b FROM friendships ORDER BY seq");
+                    ResultSet rows = select.executeQuery()) {
+                while (rows.next()) {
+                    friendships.add(new FriendStore.Friendship(rows.getString(1), rows.getString(2)));
+                }
+            }
+            List<FriendStore.Request> requests = new ArrayList<>();
+            try (PreparedStatement select = c.prepareStatement(
+                            "SELECT from_user, to_user FROM friend_requests ORDER BY seq");
+                    ResultSet rows = select.executeQuery()) {
+                while (rows.next()) requests.add(new FriendStore.Request(rows.getString(1), rows.getString(2)));
+            }
+            return new FriendStore.Snapshot(friendships, requests);
+        });
+    }
+
+    /** Applies only the changed rows; removals go first. */
+    @Override
+    public void write(FriendDelta delta, FriendStore.Snapshot after) throws IOException {
+        db.inTransaction(c -> {
+            for (FriendStore.Friendship f : delta.removeFriends()) {
+                update(c, "DELETE FROM friendships WHERE user_a = ? AND user_b = ?", f.first(), f.second());
+            }
+            for (FriendStore.Request r : delta.removeRequests()) {
+                update(c, "DELETE FROM friend_requests WHERE from_user = ? AND to_user = ?", r.from(), r.to());
+            }
+            for (FriendStore.Friendship f : delta.addFriends()) {
+                update(c, "INSERT INTO friendships (user_a, user_b) VALUES (?, ?)", f.first(), f.second());
+            }
+            for (FriendStore.Request r : delta.addRequests()) {
+                update(c, "INSERT INTO friend_requests (from_user, to_user) VALUES (?, ?)", r.from(), r.to());
+            }
+            return null;
+        });
+    }
+
+    private static void update(Connection c, String sql, String first, String second) throws SQLException {
+        try (PreparedStatement statement = c.prepareStatement(sql)) {
+            statement.setString(1, first);
+            statement.setString(2, second);
+            statement.executeUpdate();
+        }
+    }
+}
