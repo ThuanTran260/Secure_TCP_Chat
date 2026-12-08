@@ -153,11 +153,15 @@ public final class ServerMain {
 
     /**
      * Copies the accounts of {@code usersFile} into a database that has none yet, all or nothing. Does
-     * nothing when the database has accounts or the file does not exist.
+     * nothing when the database has accounts, and only warns when it has none and the file does not exist.
      */
     static void importUsersIfEmpty(Database db, Path usersFile) throws IOException {
         MySqlUserData accounts = new MySqlUserData(db);
-        if (!accounts.load().isEmpty() || !Files.isRegularFile(usersFile)) return;
+        if (!accounts.load().isEmpty()) return;
+        if (!Files.isRegularFile(usersFile)) {
+            ChatServer.LOG.warning("No accounts: the users table is empty and " + usersFile + " was not found");
+            return;
+        }
         Map<String, String> fromFile = UserStore.load(usersFile).encodedHashes();
         accounts.insertAll(fromFile);
         ChatServer.LOG.info("Imported " + fromFile.size() + " accounts from " + usersFile);
@@ -173,21 +177,28 @@ public final class ServerMain {
     }
 
     private static Storage openMySqlStorage(Database db, Options options) {
-        // Before the stores are built: the account store reads the table only once.
         try {
-            importUsersIfEmpty(db, options.users());
-        } catch (IOException e) {
-            db.close();
-            fail(CONFIG_FAILED + e.getMessage());
-            return null;
-        }
-        try {
-            return Storage.mysql(db, options.data());
+            return mysqlStorage(db, options);
         } catch (IOException e) {
             db.close();
             fail(e.getMessage());
             return null;
         }
+    }
+
+    /**
+     * Opens the MySQL storage. The first accounts are copied only once the data directory is accepted, so
+     * that a refused start writes nothing, and before the stores are built: the account store reads the
+     * table only once.
+     */
+    static Storage mysqlStorage(Database db, Options options) throws IOException {
+        return Storage.mysql(db, options.data(), () -> {
+            try {
+                importUsersIfEmpty(db, options.users());
+            } catch (IOException e) {
+                throw new IOException(CONFIG_FAILED + e.getMessage(), e);
+            }
+        });
     }
 
     private static Storage openJsonStorage(UserStore users, Path data) {
@@ -214,9 +225,13 @@ public final class ServerMain {
         return true;
     }
 
-    /** Same as the marker-file form, with the marker kept by the storage the server runs on. */
+    /**
+     * Same as the marker-file form, with the marker kept by the storage the server runs on. While none of
+     * the sample accounts exists nothing is marked, so a later start that has them still seeds.
+     */
     static boolean seedFriendsOnce(ChatServer server, Storage storage, List<String> usernames) throws IOException {
         if (storage.seeded(FRIENDS_SEEDED)) return false;
+        if (usernames.stream().noneMatch(storage.users()::exists)) return false;
         server.seedFriends(usernames);
         storage.markSeeded(FRIENDS_SEEDED);
         return true;

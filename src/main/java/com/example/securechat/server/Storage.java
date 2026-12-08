@@ -18,6 +18,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 /**
  * All the stores of one server, built on one backend: files in the data directory, or a MySQL database
@@ -77,20 +78,32 @@ public final class Storage implements AutoCloseable {
                 dataDir, null);
     }
 
+    /** Work on the database that must wait for the data directory to be accepted. */
+    @FunctionalInterface
+    interface Preparation {
+        void run() throws IOException;
+    }
+
+    static Storage mysql(Database db, Path dataDir) throws IOException {
+        return mysql(db, dataDir, () -> {});
+    }
+
     /**
      * Stores kept in {@code db}, with attachment contents in {@code dataDir}. Only one can be open on a
-     * database at a time; closing it does not close {@code db}.
+     * database at a time; closing it does not close {@code db}. {@code preparation} runs after the directory
+     * is accepted and before any store reads the database.
      *
      * @throws IOException if the database cannot be read or the directory belongs to something else
      * @throws IllegalStateException if the database already has an open storage
      */
-    static Storage mysql(Database db, Path dataDir) throws IOException {
+    static Storage mysql(Database db, Path dataDir, Preparation preparation) throws IOException {
         db.acquireStorage();
         boolean opened = false;
         try {
             Path filesDir = dataDir.resolve("files");
             // Must come first: the file store would empty a directory that is not this database's.
             bind(db, dataDir, filesDir);
+            preparation.run();
             Storage storage = new Storage(UserStore.open(new MySqlUserData(db)),
                     new HistoryStore(new MySqlHistoryData(db)),
                     new GroupStore(new MySqlGroupData(db)),
@@ -170,7 +183,7 @@ public final class Storage implements AutoCloseable {
             throw new IOException(DIR_MISMATCH + dataDir + " (.store-id hỏng)");
         }
         if (dbId == null && fileId == null) {
-            if (holdsContent(filesDir)) throw new IOException(DIR_MISMATCH + dataDir);
+            if (holdsContent(filesDir) || holdsJsonData(dataDir)) throw new IOException(DIR_MISMATCH + dataDir);
             String id = UUID.randomUUID().toString();
             db.inTransaction(c -> {
                 insertStoreId(c, id);
@@ -228,6 +241,12 @@ public final class Storage implements AutoCloseable {
         } finally {
             Files.deleteIfExists(temporary);
         }
+    }
+
+    /** Whether a JSON server has used the directory, or it cannot be told that none has. */
+    private static boolean holdsJsonData(Path dataDir) {
+        return Stream.of("friends.json", "groups.json", "profiles.json", "history", ServerMain.FRIENDS_SEEDED)
+                .anyMatch(name -> !Files.notExists(dataDir.resolve(name)));
     }
 
     private static boolean holdsContent(Path filesDir) throws IOException {

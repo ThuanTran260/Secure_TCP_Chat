@@ -1,12 +1,16 @@
 package com.example.securechat.server;
 
+import com.example.securechat.testsupport.TestUsers;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -27,6 +31,27 @@ class ServerMainSeedTest extends ServerFeatureTestSupport {
         assertFalse(ServerMain.seedFriendsOnce(server, marker, SAMPLE));
         assertFalse(server.friends().areFriends("an", "binh"));
         assertTrue(server.friends().areFriends("an", "chi"));
+    }
+
+    @Test void seedWaitsUntilASampleAccountExists(@TempDir Path emptyDir) throws Exception {
+        try (Storage storage = Storage.json(UserStore.of(Map.of()), emptyDir)) {
+            ChatServer noAccounts = new ChatServer(serverCtx, storage, 0, new ServerOptions(
+                    Duration.ofSeconds(5), 16, LoginThrottle.defaults(), emptyDir));
+
+            assertFalse(ServerMain.seedFriendsOnce(noAccounts, storage, SAMPLE));
+
+            assertFalse(storage.seeded("friends-seeded"));
+        }
+        // The accounts are there at the next start, so the sample friendships are still made.
+        try (Storage storage = Storage.json(TestUsers.store(), emptyDir)) {
+            ChatServer withAccounts = new ChatServer(serverCtx, storage, 0, new ServerOptions(
+                    Duration.ofSeconds(5), 16, LoginThrottle.defaults(), emptyDir));
+
+            assertTrue(ServerMain.seedFriendsOnce(withAccounts, storage, SAMPLE));
+
+            assertTrue(storage.seeded("friends-seeded"));
+            assertTrue(storage.friends().areFriends("an", "binh"));
+        }
     }
 
     @Test void failedSeedLeavesNoMarker() throws Exception {

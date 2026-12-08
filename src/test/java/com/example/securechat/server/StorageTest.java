@@ -102,6 +102,21 @@ class StorageTest {
         assertEquals(null, meta("files_store_id"));
     }
 
+    /** Attachments are not the only thing a JSON server leaves; binding would lock JSON mode out. */
+    @Test
+    void dirWithJsonDataRefusedByAnUnboundDatabase() throws IOException {
+        for (String name : List.of("friends.json", "groups.json", "profiles.json", "friends-seeded", "history")) {
+            Path dir = Files.createDirectories(root.resolve("json-" + name));
+            if (name.equals("history")) Files.createDirectory(dir.resolve(name));
+            else Files.createFile(dir.resolve(name));
+
+            assertRefused(dir);
+
+            assertFalse(Files.exists(storeId(dir)), name);
+            assertEquals(null, meta("files_store_id"), name);
+        }
+    }
+
     @Test
     void boundDirRefusedByAnEmptiedDatabase() throws IOException {
         Path dir = root.resolve("a");
