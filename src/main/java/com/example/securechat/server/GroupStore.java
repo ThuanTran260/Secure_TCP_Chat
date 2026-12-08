@@ -1,10 +1,7 @@
 package com.example.securechat.server;
 
 import com.example.securechat.model.ConversationIds;
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -14,7 +11,8 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Persists groups (name, owner and members in join order) as one atomically replaced JSON document.
+ * Groups (name, owner and members in join order), cached in memory and persisted through {@link GroupData}
+ * (by default one atomically replaced JSON document).
  * The store only keeps the data valid; who may change a group is decided by the callers.
  */
 public final class GroupStore {
@@ -25,21 +23,17 @@ public final class GroupStore {
             if (owner == null || !members.contains(owner)) owner = members.isEmpty() ? null : members.get(0);
         }
     }
-    private static final ObjectMapper JSON = new ObjectMapper();
     private static final int MAX_NAME_LENGTH = 50;
-    private final Path file;
+    private final GroupData data;
     private final Map<String, Group> groups = new LinkedHashMap<>();
 
     public GroupStore(Path file) throws IOException {
-        this.file = file.toAbsolutePath().normalize();
-        Files.createDirectories(this.file.getParent());
-        if (Files.exists(this.file)) {
-            List<Group> stored = JSON.readValue(this.file.toFile(), new TypeReference<List<Group>>() {});
-            for (Group group : stored) {
-                if (!ConversationIds.isGroup(group.id())) throw new IOException("Invalid stored group id");
-                groups.put(group.id(), group);
-            }
-        }
+        this(new JsonGroupData(file));
+    }
+
+    GroupStore(GroupData data) throws IOException {
+        this.data = data;
+        replace(loadValid());
     }
 
     /** Creates a group owned by {@code owner}; members are the owner followed by {@code invited}, distinct, in order. */
@@ -75,7 +69,7 @@ public final class GroupStore {
         if (members.isEmpty()) {
             Map<String, Group> before = new LinkedHashMap<>(groups);
             groups.remove(id);
-            save(before);
+            writeOrRestore(() -> data.delete(id, List.copyOf(groups.values())), before);
             return Optional.empty();
         }
         // An owner that is no longer a member makes the compact constructor pick the first remaining member.
@@ -111,21 +105,52 @@ public final class GroupStore {
         return group;
     }
 
-    /** Stores {@code group} (new or replacing the same id) and persists; the map is restored if the write fails. */
+    /** Stores {@code group} (new or replacing the same id) in memory and in the backend. */
     private Group commit(Group group) throws IOException {
         Map<String, Group> before = new LinkedHashMap<>(groups);
         groups.put(group.id(), group);
-        save(before);
+        writeOrRestore(() -> data.upsert(group, List.copyOf(groups.values())), before);
         return group;
     }
 
-    private void save(Map<String, Group> before) throws IOException {
+    /** One call to the backend that stores a change. */
+    @FunctionalInterface
+    private interface Write {
+        void run() throws IOException;
+    }
+
+    /**
+     * Persists a change already made in memory. On failure the previous state is restored and then
+     * replaced by what the backend holds, because it may have stored the change before failing.
+     */
+    private void writeOrRestore(Write write, Map<String, Group> before) throws IOException {
         try {
-            JsonFiles.writeAtomically(file, "groups-", List.copyOf(groups.values()));
+            write.run();
         } catch (IOException e) {
             groups.clear();
             groups.putAll(before);
+            try {
+                replace(loadValid());
+            } catch (IOException reloadFailure) {
+                e.addSuppressed(reloadFailure);
+                ChatServer.LOG.warning("Group reload failed, cached groups may be out of date: "
+                        + reloadFailure.getClass().getSimpleName() + ": " + reloadFailure.getMessage());
+            }
             throw e;
         }
+    }
+
+    /** Everything the backend holds, refused as a whole when any group id is malformed. */
+    private List<Group> loadValid() throws IOException {
+        List<Group> stored = data.load();
+        for (Group group : stored) {
+            if (!ConversationIds.isGroup(group.id())) throw new IOException("Invalid stored group id");
+        }
+        return stored;
+    }
+
+    private void replace(List<Group> stored) {
+        groups.clear();
+        for (Group group : stored) groups.put(group.id(), group);
     }
 }
