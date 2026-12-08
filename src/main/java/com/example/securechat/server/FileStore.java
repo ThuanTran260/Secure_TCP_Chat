@@ -21,6 +21,8 @@ public final class FileStore {
                            String mime, long size, String kind, String caption) {}
     /** A completed upload with the time it finished (epoch millis). */
     public record StoredFile(FileMeta meta, long uploadedAt) {}
+    /** Folder for content the index does not know. */
+    private static final String ORPHANED = "orphaned";
     private final Path dir;
     private final FileIndex index;
     private final int danglingRows;
@@ -35,19 +37,39 @@ public final class FileStore {
         Files.createDirectories(this.dir);
         // Read the index first: when that fails, no stored content may be touched.
         Set<String> known = index.ids();
+        int orphans = 0;
         try (var paths = Files.list(this.dir)) {
             for (Path p : paths.toList()) {
                 String name = p.getFileName().toString();
-                // No upload can survive a process restart; remove abandoned temporary data. Content without
-                // an index entry was cut off between its two steps and can never be reached.
-                if (name.endsWith(".part") || isUnindexedContent(name, known)) Files.deleteIfExists(p);
+                // No upload can survive a process restart; remove abandoned temporary data.
+                if (name.endsWith(".part")) {
+                    Files.deleteIfExists(p);
+                } else if (isUnindexedContent(name, known)) {
+                    // Unreachable, but never deleted: the index may be the side that is wrong.
+                    setAside(p);
+                    orphans++;
+                }
             }
+        }
+        if (orphans > 0) {
+            ChatServer.LOG.warning("[WARN] " + orphans + " stored files without an index entry were moved to "
+                    + ORPHANED + "/");
         }
         // Entries without content are kept: the cause may be a wrong data directory.
         this.danglingRows = (int) known.stream().filter(id -> !hasContent(id)).count();
         if (danglingRows > 0) {
             ChatServer.LOG.warning("[WARN] " + danglingRows + " file rows have no stored bytes");
         }
+    }
+
+    /** Moves content into the orphaned folder, numbering the name rather than replacing an earlier file. */
+    private void setAside(Path content) throws IOException {
+        Path folder = Files.createDirectories(dir.resolve(ORPHANED));
+        String name = content.getFileName().toString();
+        Path target = folder.resolve(name);
+        for (int copy = 1; Files.exists(target); copy++) target = folder.resolve(name + "." + copy);
+        // Without REPLACE_EXISTING the move fails rather than overwrite.
+        Files.move(content, target);
     }
 
     private static boolean isUnindexedContent(String name, Set<String> known) {
@@ -134,7 +156,7 @@ public final class FileStore {
             index.insert(meta, System.currentTimeMillis());
             recorded = true;
         } finally {
-            // If this delete fails too, the next start sweeps the unindexed content.
+            // If this delete fails too, the next start sets the unindexed content aside.
             if (!recorded) content.toFile().delete();
         }
     }

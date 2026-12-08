@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.example.securechat.testsupport.LogCapture;
 import com.example.securechat.testsupport.MySqlTestDb;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.PreparedStatement;
@@ -127,6 +128,41 @@ class StorageTest {
     }
 
     @Test
+    void missingStoreIdRefusedOnceFilesAreStored() throws IOException {
+        MySqlTestDb.insertUsers(db, "an");
+        Path dir = root.resolve("a");
+        String fileId = storeFile(dir);
+        Files.delete(storeId(dir));
+        Files.delete(dir.resolve("files").resolve(fileId + ".bin"));
+
+        assertRefused(dir);
+        assertRefused(root.resolve("new"));
+
+        assertFalse(Files.exists(storeId(dir)));
+        assertFalse(Files.exists(storeId(root.resolve("new"))));
+        assertTrue(new MySqlFileIndex(db).ids().contains(fileId));
+    }
+
+    @Test
+    void damagedStoreIdIsRefusedWithAHint() throws IOException {
+        Path dir = root.resolve("a");
+        Storage.mysql(db, dir).close();
+        Path content = storedContent(dir);
+
+        // Empty, cut short, zeroed by a power loss, and not text at all.
+        for (byte[] damaged : List.of(new byte[0], "1234-abcd".getBytes(StandardCharsets.UTF_8), new byte[36],
+                new byte[] {(byte) 0xFF, (byte) 0xFE})) {
+            Files.write(storeId(dir), damaged);
+
+            IOException refused = assertThrows(IOException.class, () -> Storage.mysql(db, dir));
+
+            assertEquals(MISMATCH + dir + " (.store-id hỏng)", refused.getMessage());
+            assertArrayEquals(damaged, Files.readAllBytes(storeId(dir)));
+            assertArrayEquals(CONTENT, Files.readAllBytes(content));
+        }
+    }
+
+    @Test
     void secondStorageOnSameDatabaseRefused() throws IOException {
         Path dir = root.resolve("a");
         Storage first = Storage.mysql(db, dir);
@@ -189,13 +225,7 @@ class StorageTest {
     void rowsWithoutBytesAreWarnedOnce() throws IOException {
         MySqlTestDb.insertUsers(db, "an");
         Path dir = root.resolve("a");
-        String fileId = UUID.randomUUID().toString();
-        try (Storage storage = Storage.mysql(db, dir)) {
-            FileStore.Upload upload = storage.files().begin(new FileStore.FileMeta(fileId, "lobby", "an",
-                    "secret-name.bin", "application/octet-stream", CONTENT.length, "file", null));
-            upload.write(0, CONTENT);
-            upload.complete();
-        }
+        String fileId = storeFile(dir);
         Files.delete(dir.resolve("files").resolve(fileId + ".bin"));
 
         LogCapture log = LogCapture.attach(ChatServer.LOG);
@@ -209,6 +239,18 @@ class StorageTest {
     private void assertRefused(Path dir) {
         IOException refused = assertThrows(IOException.class, () -> Storage.mysql(db, dir));
         assertEquals(MISMATCH + dir, refused.getMessage());
+    }
+
+    /** Binds {@code dataDir}, completes one upload by {@code an} in it and returns the file id. */
+    private String storeFile(Path dataDir) throws IOException {
+        String fileId = UUID.randomUUID().toString();
+        try (Storage storage = Storage.mysql(db, dataDir)) {
+            FileStore.Upload upload = storage.files().begin(new FileStore.FileMeta(fileId, "lobby", "an",
+                    "secret-name.bin", "application/octet-stream", CONTENT.length, "file", null));
+            upload.write(0, CONTENT);
+            upload.complete();
+        }
+        return fileId;
     }
 
     private static Path storeId(Path dataDir) {

@@ -1,6 +1,9 @@
 package com.example.securechat.server;
 
+import com.example.securechat.model.ConversationIds;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.FileAlreadyExistsException;
@@ -8,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.util.Objects;
@@ -17,7 +21,7 @@ import java.util.UUID;
  * All the stores of one server, built on one backend: files in the data directory, or a MySQL database
  * with only the attachment contents in the data directory.
  *
- * <p>{@link FileStore} deletes content its index does not know, so a data directory belongs to one index.
+ * <p>{@link FileStore} sets aside content its index does not know, so a data directory belongs to one index.
  * A directory used with MySQL carries the database's id in {@code files/.store-id}, and both factories
  * check it before they build the file store.
  */
@@ -58,7 +62,8 @@ public final class Storage implements AutoCloseable {
      */
     static Storage json(UserStore users, Path dataDir) throws IOException {
         Objects.requireNonNull(users, "users");
-        if (Files.exists(dataDir.resolve("files").resolve(STORE_ID_FILE))) {
+        // Also refuses when it cannot be told whether the id is there.
+        if (!Files.notExists(dataDir.resolve("files").resolve(STORE_ID_FILE))) {
             throw new IOException(USED_BY_MYSQL + dataDir);
         }
         return new Storage(users,
@@ -82,7 +87,7 @@ public final class Storage implements AutoCloseable {
         boolean opened = false;
         try {
             Path filesDir = dataDir.resolve("files");
-            // Must come first: the file store would sweep a directory that is not this database's.
+            // Must come first: the file store would empty a directory that is not this database's.
             bind(db, dataDir, filesDir);
             Storage storage = new Storage(UserStore.open(new MySqlUserData(db)),
                     new HistoryStore(new MySqlHistoryData(db)),
@@ -138,13 +143,16 @@ public final class Storage implements AutoCloseable {
     }
 
     /**
-     * Ties the data directory to the database through an id kept in both, or refuses the pair. An id the
-     * database has and an empty directory lacks is written again, which covers a stop between the two
-     * writes.
+     * Ties the data directory to the database through an id kept in both, or refuses the pair. A missing id
+     * file is written again only while no file is stored on either side, which covers a stop between the
+     * two writes; later, an empty directory is more likely the wrong one.
      */
     private static void bind(Database db, Path dataDir, Path filesDir) throws IOException {
         String dbId = meta(db, STORE_ID_KEY);
         String fileId = readStoreId(filesDir);
+        if (fileId != null && !ConversationIds.isValidFileId(fileId)) {
+            throw new IOException(DIR_MISMATCH + dataDir + " (.store-id hỏng)");
+        }
         if (dbId == null && fileId == null) {
             if (holdsContent(filesDir)) throw new IOException(DIR_MISMATCH + dataDir);
             String id = UUID.randomUUID().toString();
@@ -158,7 +166,8 @@ public final class Storage implements AutoCloseable {
                 return null;
             });
             writeStoreId(filesDir, id);
-        } else if (dbId != null && fileId == null && !holdsContent(filesDir)) {
+        } else if (dbId != null && fileId == null && !holdsContent(filesDir)
+                && new MySqlFileIndex(db).ids().isEmpty()) {
             writeStoreId(filesDir, dbId);
         } else if (dbId == null || !dbId.equals(fileId)) {
             throw new IOException(DIR_MISMATCH + dataDir);
@@ -176,21 +185,29 @@ public final class Storage implements AutoCloseable {
         });
     }
 
-    /** Null only when there is no id file; one that cannot be read is an error. */
+    /** Null only when there is no id file; one that cannot be read is an error, a damaged one is returned. */
     private static String readStoreId(Path filesDir) throws IOException {
         try {
-            return Files.readString(filesDir.resolve(STORE_ID_FILE), StandardCharsets.UTF_8).strip();
+            // Unlike readString, this does not fail on bytes that are not text.
+            return new String(Files.readAllBytes(filesDir.resolve(STORE_ID_FILE)), StandardCharsets.UTF_8).strip();
         } catch (NoSuchFileException absent) {
             return null;
         }
     }
 
-    /** Replaces atomically: a half-written id would lock the directory out of its database for good. */
+    /**
+     * Writes beside the target, flushes to disk and then moves into place: a half-written or empty id would
+     * lock the directory out of its database.
+     */
     private static void writeStoreId(Path filesDir, String id) throws IOException {
         Files.createDirectories(filesDir);
         Path temporary = Files.createTempFile(filesDir, "store-id-", ".tmp");
         try {
-            Files.writeString(temporary, id, StandardCharsets.UTF_8);
+            try (FileChannel channel = FileChannel.open(temporary, StandardOpenOption.WRITE)) {
+                ByteBuffer bytes = ByteBuffer.wrap(id.getBytes(StandardCharsets.UTF_8));
+                while (bytes.hasRemaining()) channel.write(bytes);
+                channel.force(true);
+            }
             Path target = filesDir.resolve(STORE_ID_FILE);
             try {
                 Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE);

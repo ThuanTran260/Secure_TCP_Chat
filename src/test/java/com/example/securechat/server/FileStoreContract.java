@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.example.securechat.testsupport.LogCapture;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -138,11 +139,43 @@ abstract class FileStoreContract {
         FileStore reopened = open();
 
         assertFalse(Files.exists(orphan));
+        assertArrayEquals(BYTES, Files.readAllBytes(dir.resolve("orphaned").resolve(orphan.getFileName())));
         assertFalse(Files.exists(part));
         for (Path file : foreign) assertTrue(Files.exists(file), file.toString());
         assertTrue(Files.exists(bin(stored)));
         assertEquals(Optional.of(stored), reopened.meta(stored.fileId()));
         assertEquals(0, reopened.danglingRows());
+    }
+
+    @Test
+    void orphanWithATakenNameIsKeptBesideTheEarlierOne() throws IOException {
+        String name = UUID.randomUUID() + ".bin";
+        for (byte[] content : List.of(new byte[] {1}, new byte[] {2}, new byte[] {3})) {
+            Files.write(dir.resolve(name), content);
+            open();
+        }
+
+        Path orphaned = dir.resolve("orphaned");
+        assertArrayEquals(new byte[] {1}, Files.readAllBytes(orphaned.resolve(name)));
+        assertArrayEquals(new byte[] {2}, Files.readAllBytes(orphaned.resolve(name + ".1")));
+        assertArrayEquals(new byte[] {3}, Files.readAllBytes(orphaned.resolve(name + ".2")));
+    }
+
+    @Test
+    void movedOrphansAreWarnedOnceWithTheCountOnly() throws IOException {
+        Files.write(dir.resolve(UUID.randomUUID() + ".bin"), BYTES);
+        Files.write(dir.resolve(UUID.randomUUID() + ".bin"), BYTES);
+
+        LogCapture log = LogCapture.attach(ChatServer.LOG);
+        try {
+            open();
+            // The folder they were moved to is not swept again.
+            open();
+        } finally {
+            log.detach();
+        }
+
+        assertEquals(List.of("[WARN] 2 stored files without an index entry were moved to orphaned/"), log.messages());
     }
 
     @Test

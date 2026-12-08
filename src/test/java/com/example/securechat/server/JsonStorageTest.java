@@ -11,9 +11,16 @@ import com.example.securechat.testsupport.TestUsers;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclEntryPermission;
+import java.nio.file.attribute.AclEntryType;
+import java.nio.file.attribute.AclFileAttributeView;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 class JsonStorageTest {
@@ -32,6 +39,40 @@ class JsonStorageTest {
         assertEquals("Thư mục dữ liệu đang được dùng cho MySQL, hãy chọn thư mục khác cho chế độ JSON: " + dir,
                 refused.getMessage());
         assertArrayEquals(content, Files.readAllBytes(stored));
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void jsonModeRefusesWhenItCannotTellWhetherTheStoreIdExists() throws Exception {
+        Path files = Files.createDirectories(dir.resolve("files"));
+        String id = UUID.randomUUID().toString();
+        Path storeId = Files.writeString(files.resolve(".store-id"), id);
+
+        // Denying both ways of asking leaves "is it there?" unanswered. The folder is given back first.
+        try (AutoCloseable attributes = deny(storeId, AclEntryPermission.READ_ATTRIBUTES);
+                AutoCloseable listing = deny(files, AclEntryPermission.LIST_DIRECTORY)) {
+            assertFalse(Files.exists(storeId));
+            assertFalse(Files.notExists(storeId));
+
+            IOException refused = assertThrows(IOException.class, () -> Storage.json(TestUsers.store(), dir));
+
+            assertEquals("Thư mục dữ liệu đang được dùng cho MySQL, hãy chọn thư mục khác cho chế độ JSON: " + dir,
+                    refused.getMessage());
+        }
+        assertEquals(id, Files.readString(storeId));
+    }
+
+    /** Denies the current user one permission on {@code path} until closed. */
+    private static AutoCloseable deny(Path path, AclEntryPermission permission) throws IOException {
+        AclFileAttributeView view = Files.getFileAttributeView(path, AclFileAttributeView.class);
+        List<AclEntry> before = view.getAcl();
+        List<AclEntry> denied = new ArrayList<>(before);
+        denied.add(0, AclEntry.newBuilder().setType(AclEntryType.DENY)
+                .setPrincipal(path.getFileSystem().getUserPrincipalLookupService()
+                        .lookupPrincipalByName(System.getProperty("user.name")))
+                .setPermissions(permission).build());
+        view.setAcl(denied);
+        return () -> view.setAcl(before);
     }
 
     @Test
