@@ -21,7 +21,7 @@ final class JsonGroupData implements GroupData {
 
     @Override
     public List<GroupStore.Group> load() throws IOException {
-        if (!seen && !Files.exists(file)) return List.of();
+        if (!seen && !JsonFiles.present(file)) return List.of();
         List<GroupStore.Group> stored = JSON.readValue(file.toFile(), new TypeReference<List<GroupStore.Group>>() {});
         seen = true;
         return stored;

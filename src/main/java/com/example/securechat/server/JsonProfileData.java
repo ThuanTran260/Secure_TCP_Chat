@@ -21,7 +21,7 @@ final class JsonProfileData implements ProfileData {
 
     @Override
     public List<ProfileStore.Profile> load() throws IOException {
-        if (!seen && !Files.exists(file)) return List.of();
+        if (!seen && !JsonFiles.present(file)) return List.of();
         List<ProfileStore.Profile> stored =
                 JSON.readValue(file.toFile(), new TypeReference<List<ProfileStore.Profile>>() {});
         seen = true;

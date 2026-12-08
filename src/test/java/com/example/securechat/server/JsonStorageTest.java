@@ -63,7 +63,7 @@ class JsonStorageTest {
     }
 
     /** Denies the current user one permission on {@code path} until closed. */
-    private static AutoCloseable deny(Path path, AclEntryPermission permission) throws IOException {
+    static AutoCloseable deny(Path path, AclEntryPermission permission) throws IOException {
         AclFileAttributeView view = Files.getFileAttributeView(path, AclFileAttributeView.class);
         List<AclEntry> before = view.getAcl();
         List<AclEntry> denied = new ArrayList<>(before);

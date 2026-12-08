@@ -9,8 +9,11 @@ import com.example.securechat.testsupport.LogCapture;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.AclEntryPermission;
 import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
 /** The default backend: the groups.json file. */
@@ -47,6 +50,26 @@ class JsonGroupStoreTest extends GroupStoreContract {
         GroupStore.Group created = new GroupStore(file).create("Nhóm", "an", List.of("binh"));
 
         assertRenameFailsAndKeepsTheCache(new GroupStore(file), file, created);
+    }
+
+    /** Starting empty here would let the first write replace the file with that one change. */
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void groupsFileThatCannotBeExaminedIsNotTakenForNoData() throws Exception {
+        Path data = Files.createDirectories(dir.resolve("data"));
+        Path file = Files.writeString(data.resolve("groups.json"), "kept");
+
+        // Denying both ways of asking leaves "is it there?" unanswered. The folder is given back first.
+        try (AutoCloseable attributes = JsonStorageTest.deny(file, AclEntryPermission.READ_ATTRIBUTES);
+                AutoCloseable listing = JsonStorageTest.deny(data, AclEntryPermission.LIST_DIRECTORY)) {
+            assertFalse(Files.exists(file));
+            assertFalse(Files.notExists(file));
+
+            IOException refused = assertThrows(IOException.class, () -> new GroupStore(file));
+
+            assertTrue(refused.getMessage().contains("groups.json"), refused.getMessage());
+        }
+        assertEquals("kept", Files.readString(file));
     }
 
     /** An empty reload here would let the next successful write erase every stored group. */

@@ -20,7 +20,7 @@ final class JsonFriendData implements FriendData {
 
     @Override
     public FriendStore.Snapshot load() throws IOException {
-        if (!seen && !Files.exists(file)) return new FriendStore.Snapshot(List.of(), List.of());
+        if (!seen && !JsonFiles.present(file)) return new FriendStore.Snapshot(List.of(), List.of());
         FriendStore.Snapshot stored = JSON.readValue(file.toFile(), FriendStore.Snapshot.class);
         seen = true;
         return new FriendStore.Snapshot(

@@ -45,7 +45,6 @@ public final class DbImportTool {
     private static final String TARGET_NOT_EMPTY = "Thư mục đích không trống: ";
     private static final String TARGET_IN_SOURCE = "Thư mục đích không được nằm trong thư mục nguồn: ";
     private static final String NOT_FOUND = "Không tìm thấy ";
-    private static final String UNREADABLE = "Không đọc được ";
     private static final String UNKNOWN_RESULT =
             "Không rõ việc nhập đã hoàn tất hay chưa; kiểm tra cơ sở dữ liệu trước khi xóa ";
 
@@ -300,7 +299,7 @@ public final class DbImportTool {
         Map<String, String> users = readDocument(usersFile, () -> UserStore.load(usersFile).encodedHashes());
 
         Path friendsFile = dir.resolve("friends.json");
-        FriendStore.Snapshot friends = !present(friendsFile)
+        FriendStore.Snapshot friends = !JsonFiles.present(friendsFile)
                 ? new FriendStore.Snapshot(List.of(), List.of())
                 : readDocument(friendsFile, () -> new JsonFriendData(friendsFile).load());
         Set<FriendStore.Friendship> friendships = new LinkedHashSet<>(friends.friendships());
@@ -309,7 +308,7 @@ public final class DbImportTool {
         // Keyed like the stores' caches: a repeated key keeps its first place and its last value.
         Path groupsFile = dir.resolve("groups.json");
         Map<String, GroupStore.Group> groups = new LinkedHashMap<>();
-        if (present(groupsFile)) {
+        if (JsonFiles.present(groupsFile)) {
             for (GroupStore.Group group : readDocument(groupsFile, () -> new JsonGroupData(groupsFile).load())) {
                 if (!GroupStore.hasValidId(group)) {
                     throw new IOException(groupsFile + " có mã nhóm không hợp lệ");
@@ -319,7 +318,7 @@ public final class DbImportTool {
         }
         Path profilesFile = dir.resolve("profiles.json");
         Map<String, ProfileStore.Profile> profiles = new LinkedHashMap<>();
-        if (present(profilesFile)) {
+        if (JsonFiles.present(profilesFile)) {
             for (ProfileStore.Profile profile
                     : readDocument(profilesFile, () -> new JsonProfileData(profilesFile).load())) {
                 profiles.put(profile.username(), profile);
@@ -331,14 +330,7 @@ public final class DbImportTool {
 
         return new Source(users, List.copyOf(profiles.values()), List.copyOf(friendships), List.copyOf(requests),
                 List.copyOf(groups.values()), messages, files,
-                present(dir.resolve(ServerMain.FRIENDS_SEEDED)), warnings);
-    }
-
-    /** False only when the path is surely absent; one that cannot be examined must not pass for no data. */
-    private static boolean present(Path path) throws IOException {
-        if (Files.notExists(path)) return false;
-        if (!Files.exists(path)) throw new IOException(UNREADABLE + path);
-        return true;
+                JsonFiles.present(dir.resolve(ServerMain.FRIENDS_SEEDED)), warnings);
     }
 
     @FunctionalInterface
@@ -356,13 +348,13 @@ public final class DbImportTool {
 
     /** Names the file and the failure type only: a parser message can quote the document. */
     private static IOException unreadable(Path file, Exception e) {
-        return new IOException(UNREADABLE + file + " (" + e.getClass().getSimpleName() + ")", e);
+        return new IOException(JsonFiles.UNREADABLE + file + " (" + e.getClass().getSimpleName() + ")", e);
     }
 
     /** The lines the JSON server replays, in file order, so each conversation keeps its order. */
     private static List<Line> readHistory(Path dir, List<String> warnings) throws IOException {
         List<Line> messages = new ArrayList<>();
-        if (!present(dir)) return messages;
+        if (!JsonFiles.present(dir)) return messages;
         // The directory exists, so this creates nothing.
         JsonHistoryData history = new JsonHistoryData(dir);
         int damaged = 0;
@@ -410,7 +402,7 @@ public final class DbImportTool {
      */
     private static List<Attachment> readFiles(Path dir, List<String> warnings) throws IOException {
         List<Attachment> files = new ArrayList<>();
-        if (!present(dir)) return files;
+        if (!JsonFiles.present(dir)) return files;
         JsonFileIndex index = new JsonFileIndex(dir);
         Set<String> ids = index.ids();
         int dangling = 0;
@@ -441,7 +433,7 @@ public final class DbImportTool {
             } catch (IOException e) {
                 throw unreadable(content, e);
             }
-            if (!attributes.isRegularFile()) throw new IOException(UNREADABLE + content + " (không phải file)");
+            if (!attributes.isRegularFile()) throw new IOException(JsonFiles.UNREADABLE + content + " (không phải file)");
             // The upload time, as the JSON index tells it.
             files.add(new Attachment(
                     new FileStore.StoredFile(meta, attributes.lastModifiedTime().toMillis()), content));
