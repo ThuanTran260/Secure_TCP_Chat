@@ -15,16 +15,58 @@ import java.util.List;
 /** History in the {@code messages} table; {@code payload} is the record, the other columns describe it. */
 final class MySqlHistoryData implements HistoryData {
     private final Database db;
+    private final Commit commit;
+
+    /** Runs the append transaction; replaced by tests that need it to fail at a chosen point. */
+    @FunctionalInterface
+    interface Commit {
+        void run(Database db, Database.SqlWork<Void> work) throws IOException;
+    }
 
     MySqlHistoryData(Database db) {
+        this(db, Database::inTransaction);
+    }
+
+    MySqlHistoryData(Database db, Commit commit) {
         this.db = db;
+        this.commit = commit;
     }
 
     @Override
     public void append(String conversationId, ChatMessage stored) throws IOException {
-        db.inTransaction(c -> {
-            insertRow(c, conversationId, stored);
-            return null;
+        try {
+            commit.run(db, c -> {
+                insertRow(c, conversationId, stored);
+                return null;
+            });
+        } catch (IOException e) {
+            // The commit can have landed although it failed; the message must then be delivered, not refused.
+            boolean landed;
+            try {
+                landed = isRecent(conversationId, JsonCodec.encode(stored));
+            } catch (IOException | RuntimeException check) {
+                e.addSuppressed(check);
+                throw e;
+            }
+            if (!landed) throw e;
+            ChatServer.LOG.warning("[WARN] Message stored although the database reported a failure: "
+                    + e.getClass().getSimpleName() + ": " + e.getMessage());
+        }
+    }
+
+    /** Whether one of the newest rows of the conversation holds exactly this payload. */
+    private boolean isRecent(String conversationId, String payload) throws IOException {
+        return db.query(c -> {
+            try (PreparedStatement select = c.prepareStatement(
+                    "SELECT payload FROM messages WHERE conversation_id = ? ORDER BY id DESC LIMIT 20")) {
+                select.setString(1, conversationId);
+                try (ResultSet rows = select.executeQuery()) {
+                    while (rows.next()) {
+                        if (payload.equals(rows.getString(1))) return true;
+                    }
+                    return false;
+                }
+            }
         });
     }
 

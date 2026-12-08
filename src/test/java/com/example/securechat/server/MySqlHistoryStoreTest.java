@@ -1,9 +1,13 @@
 package com.example.securechat.server;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.example.securechat.model.ChatMessage;
 import com.example.securechat.model.JsonCodec;
+import com.example.securechat.testsupport.LogCapture;
 import com.example.securechat.testsupport.MySqlTestDb;
 import java.io.IOException;
 import java.sql.PreparedStatement;
@@ -64,6 +68,55 @@ class MySqlHistoryStoreTest extends HistoryStoreContract {
                 Arrays.asList("dm:an:binh", "message", "an", "Chào 😀", 1_234_567_890_123L,
                         JsonCodec.encode(message)),
                 Arrays.asList("lobby", "system", null, "bảo trì", null, JsonCodec.encode(storedSystem))), rows);
+    }
+
+    /** The row can be committed although the transaction reports a failure; that is not a failed append. */
+    @Test
+    void appendThatCommitsAndThenThrowsSucceeds() throws IOException {
+        HistoryStore store = new HistoryStore(new MySqlHistoryData(db, (database, work) -> {
+            database.inTransaction(work);
+            throw new IOException("IOException: connection lost after commit");
+        }));
+        LogCapture log = LogCapture.attach(ChatServer.LOG);
+        try {
+            store.append("lobby", ChatMessage.chatIn("lobby", 1, "an", "Chào 😀", 1));
+        } finally {
+            log.detach();
+        }
+
+        assertEquals(List.of("Chào 😀"),
+                open().recent("lobby", 50).stream().map(ChatMessage::getContent).toList());
+        assertTrue(log.contains("connection lost after commit"), log.messages().toString());
+        assertFalse(log.contains("Chào"), log.messages().toString());
+    }
+
+    /** Only the very same message counts: an older one with the same text does not hide a lost message. */
+    @Test
+    void appendThatStoresNothingStillFails() throws IOException {
+        open().append("lobby", ChatMessage.chatIn("lobby", 1, "an", "ok", 1));
+        HistoryStore store = new HistoryStore(new MySqlHistoryData(db, (database, work) -> {
+            throw new IOException("insert refused");
+        }));
+
+        IOException failure = assertThrows(IOException.class,
+                () -> store.append("lobby", ChatMessage.chatIn("lobby", 1, "an", "ok", 2)));
+
+        assertEquals("insert refused", failure.getMessage());
+        assertEquals(1, open().recent("lobby", 50).size());
+    }
+
+    @Test
+    void failedCheckKeepsTheFirstFailure() throws IOException {
+        HistoryStore store = new HistoryStore(new MySqlHistoryData(db, (database, work) -> {
+            database.close();
+            throw new IOException("insert refused");
+        }));
+
+        IOException failure = assertThrows(IOException.class,
+                () -> store.append("lobby", ChatMessage.chatIn("lobby", 1, "an", "ok", 1)));
+
+        assertEquals("insert refused", failure.getMessage());
+        assertEquals(1, failure.getSuppressed().length);
     }
 
     @Test
