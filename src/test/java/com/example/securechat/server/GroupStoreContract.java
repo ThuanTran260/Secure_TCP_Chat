@@ -60,6 +60,11 @@ abstract class GroupStoreContract {
         GroupStore.Group reloaded = open().find(created.id()).orElseThrow();
         assertEquals("binh", reloaded.owner());
         assertEquals(List.of("binh", "an"), reloaded.members());
+
+        // binh is also the first member, which a lost owner falls back to. With the old owner back in the
+        // group, a stale stored owner would take the group again.
+        open().addMembers(created.id(), List.of("chi"));
+        assertEquals("binh", open().find(created.id()).orElseThrow().owner());
     }
 
     @Test
