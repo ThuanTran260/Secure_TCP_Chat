@@ -398,6 +398,51 @@ class DbImportToolTest {
         assertFalse(Files.exists(root.resolve("new")));
     }
 
+    /** A locked file passes reading, which only looks at its attributes, and then cannot be copied. */
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void failedCopyRemovesTheTargetAndWritesNothing() throws IOException {
+        buildSource();
+        // Both uploads share a time, so they are copied by descending id: locking the smaller one fails the
+        // second copy, after the first has been written.
+        String second = photoId.compareTo(documentId) < 0 ? photoId : documentId;
+        Path content = source.resolve("files").resolve(second + ".bin");
+
+        try (FileChannel channel = FileChannel.open(content, StandardOpenOption.WRITE);
+                FileLock lock = channel.lock()) {
+            String failure = importFailure();
+
+            assertTrue(failure.startsWith("Không thể ghi vào " + target), failure);
+        }
+
+        assertDatabaseEmpty();
+        assertFalse(Files.exists(target));
+    }
+
+    @Test
+    void friendshipAndRequestOrderSurviveTheImport() throws IOException {
+        writeUsers("an", "binh", "chi", "dung", "em");
+        Files.createDirectories(source);
+        FriendStore friends = new FriendStore(source.resolve("friends.json"));
+        // Neither sorted by name nor by the primary key of the tables.
+        friends.makeFriends("an", "dung");
+        friends.makeFriends("an", "binh");
+        friends.request("em", "an");
+        friends.request("chi", "an");
+
+        DbImportTool.run(usersFile, source, target, db);
+
+        Storage json = Storage.json(UserStore.load(usersFile), source);
+        try (Storage mysql = Storage.mysql(db, target)) {
+            for (String user : List.of("an", "binh", "chi", "dung", "em")) {
+                assertEquals(List.copyOf(json.friends().relationsOf(user).entrySet()),
+                        List.copyOf(mysql.friends().relationsOf(user).entrySet()), user);
+            }
+            assertEquals(List.of("dung", "binh", "em", "chi"),
+                    List.copyOf(mysql.friends().relationsOf("an").keySet()));
+        }
+    }
+
     @Test
     void failureKeepsAnEmptyTargetThatAlreadyExisted() throws IOException {
         buildSource();
