@@ -46,7 +46,7 @@ public final class FileStore {
         // Entries without content are kept: the cause may be a wrong data directory.
         this.danglingRows = (int) known.stream().filter(id -> !hasContent(id)).count();
         if (danglingRows > 0) {
-            ChatServer.LOG.warning("[WARN] File index: " + danglingRows + " entries have no stored content and are hidden");
+            ChatServer.LOG.warning("[WARN] " + danglingRows + " file rows have no stored bytes");
         }
     }
 

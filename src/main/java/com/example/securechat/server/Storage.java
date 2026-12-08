@@ -1,0 +1,211 @@
+package com.example.securechat.server;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.util.Objects;
+import java.util.UUID;
+
+/**
+ * All the stores of one server, built on one backend: files in the data directory, or a MySQL database
+ * with only the attachment contents in the data directory.
+ *
+ * <p>{@link FileStore} deletes content its index does not know, so a data directory belongs to one index.
+ * A directory used with MySQL carries the database's id in {@code files/.store-id}, and both factories
+ * check it before they build the file store.
+ */
+public final class Storage implements AutoCloseable {
+    private static final String USED_BY_MYSQL =
+            "Thư mục dữ liệu đang được dùng cho MySQL, hãy chọn thư mục khác cho chế độ JSON: ";
+    private static final String DIR_MISMATCH = "Thư mục dữ liệu không khớp với cơ sở dữ liệu: ";
+    private static final String STORE_ID_FILE = ".store-id";
+    private static final String STORE_ID_KEY = "files_store_id";
+
+    private final UserStore users;
+    private final HistoryStore history;
+    private final GroupStore groups;
+    private final ProfileStore profiles;
+    private final FriendStore friends;
+    private final FileStore files;
+    private final Path dataDir;
+    /** Null in JSON mode. */
+    private final Database db;
+    private boolean closed;
+
+    private Storage(UserStore users, HistoryStore history, GroupStore groups, ProfileStore profiles,
+                    FriendStore friends, FileStore files, Path dataDir, Database db) {
+        this.users = users;
+        this.history = history;
+        this.groups = groups;
+        this.profiles = profiles;
+        this.friends = friends;
+        this.files = files;
+        this.dataDir = dataDir;
+        this.db = db;
+    }
+
+    /**
+     * Stores kept as files in {@code dataDir}; accounts come from {@code users}.
+     *
+     * @throws IOException if the directory cannot be opened or belongs to a MySQL database
+     */
+    static Storage json(UserStore users, Path dataDir) throws IOException {
+        Objects.requireNonNull(users, "users");
+        if (Files.exists(dataDir.resolve("files").resolve(STORE_ID_FILE))) {
+            throw new IOException(USED_BY_MYSQL + dataDir);
+        }
+        return new Storage(users,
+                new HistoryStore(dataDir.resolve("history")),
+                new GroupStore(dataDir.resolve("groups.json")),
+                new ProfileStore(dataDir.resolve("profiles.json")),
+                new FriendStore(dataDir.resolve("friends.json")),
+                new FileStore(dataDir.resolve("files")),
+                dataDir, null);
+    }
+
+    /**
+     * Stores kept in {@code db}, with attachment contents in {@code dataDir}. Only one can be open on a
+     * database at a time; closing it does not close {@code db}.
+     *
+     * @throws IOException if the database cannot be read or the directory belongs to something else
+     * @throws IllegalStateException if the database already has an open storage
+     */
+    static Storage mysql(Database db, Path dataDir) throws IOException {
+        db.acquireStorage();
+        boolean opened = false;
+        try {
+            Path filesDir = dataDir.resolve("files");
+            // Must come first: the file store would sweep a directory that is not this database's.
+            bind(db, dataDir, filesDir);
+            Storage storage = new Storage(UserStore.open(new MySqlUserData(db)),
+                    new HistoryStore(new MySqlHistoryData(db)),
+                    new GroupStore(new MySqlGroupData(db)),
+                    new ProfileStore(new MySqlProfileData(db)),
+                    new FriendStore(new MySqlFriendData(db)),
+                    new FileStore(filesDir, new MySqlFileIndex(db)),
+                    dataDir, db);
+            opened = true;
+            return storage;
+        } finally {
+            if (!opened) db.releaseStorage();
+        }
+    }
+
+    UserStore users() { return users; }
+    HistoryStore history() { return history; }
+    GroupStore groups() { return groups; }
+    ProfileStore profiles() { return profiles; }
+    FriendStore friends() { return friends; }
+    FileStore files() { return files; }
+
+    /** Whether the one-time setup step {@code key} has already run on this storage. */
+    boolean seeded(String key) throws IOException {
+        if (db == null) return Files.exists(dataDir.resolve(key));
+        return meta(db, key) != null;
+    }
+
+    void markSeeded(String key) throws IOException {
+        if (db == null) {
+            try {
+                Files.createFile(dataDir.resolve(key));
+            } catch (FileAlreadyExistsException alreadyMarked) {
+                // Marking twice changes nothing.
+            }
+            return;
+        }
+        db.inTransaction(c -> {
+            try (PreparedStatement insert = c.prepareStatement(
+                    "INSERT INTO server_meta (name, value) VALUES (?, '1') ON DUPLICATE KEY UPDATE value = '1'")) {
+                insert.setString(1, key);
+                insert.executeUpdate();
+            }
+            return null;
+        });
+    }
+
+    @Override
+    public synchronized void close() {
+        if (closed) return;
+        closed = true;
+        if (db != null) db.releaseStorage();
+    }
+
+    /**
+     * Ties the data directory to the database through an id kept in both, or refuses the pair. An id the
+     * database has and an empty directory lacks is written again, which covers a stop between the two
+     * writes.
+     */
+    private static void bind(Database db, Path dataDir, Path filesDir) throws IOException {
+        String dbId = meta(db, STORE_ID_KEY);
+        String fileId = readStoreId(filesDir);
+        if (dbId == null && fileId == null) {
+            if (holdsContent(filesDir)) throw new IOException(DIR_MISMATCH + dataDir);
+            String id = UUID.randomUUID().toString();
+            db.inTransaction(c -> {
+                try (PreparedStatement insert = c.prepareStatement(
+                        "INSERT INTO server_meta (name, value) VALUES (?, ?)")) {
+                    insert.setString(1, STORE_ID_KEY);
+                    insert.setString(2, id);
+                    insert.executeUpdate();
+                }
+                return null;
+            });
+            writeStoreId(filesDir, id);
+        } else if (dbId != null && fileId == null && !holdsContent(filesDir)) {
+            writeStoreId(filesDir, dbId);
+        } else if (dbId == null || !dbId.equals(fileId)) {
+            throw new IOException(DIR_MISMATCH + dataDir);
+        }
+    }
+
+    private static String meta(Database db, String name) throws IOException {
+        return db.query(c -> {
+            try (PreparedStatement select = c.prepareStatement("SELECT value FROM server_meta WHERE name = ?")) {
+                select.setString(1, name);
+                try (ResultSet row = select.executeQuery()) {
+                    return row.next() ? row.getString(1) : null;
+                }
+            }
+        });
+    }
+
+    /** Null only when there is no id file; one that cannot be read is an error. */
+    private static String readStoreId(Path filesDir) throws IOException {
+        try {
+            return Files.readString(filesDir.resolve(STORE_ID_FILE), StandardCharsets.UTF_8).strip();
+        } catch (NoSuchFileException absent) {
+            return null;
+        }
+    }
+
+    /** Replaces atomically: a half-written id would lock the directory out of its database for good. */
+    private static void writeStoreId(Path filesDir, String id) throws IOException {
+        Files.createDirectories(filesDir);
+        Path temporary = Files.createTempFile(filesDir, "store-id-", ".tmp");
+        try {
+            Files.writeString(temporary, id, StandardCharsets.UTF_8);
+            Path target = filesDir.resolve(STORE_ID_FILE);
+            try {
+                Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(temporary, target);
+            }
+        } finally {
+            Files.deleteIfExists(temporary);
+        }
+    }
+
+    private static boolean holdsContent(Path filesDir) throws IOException {
+        if (Files.notExists(filesDir)) return false;
+        try (var paths = Files.list(filesDir)) {
+            return paths.anyMatch(p -> p.getFileName().toString().endsWith(".bin"));
+        }
+    }
+}

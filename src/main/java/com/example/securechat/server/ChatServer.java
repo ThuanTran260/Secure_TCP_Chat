@@ -71,21 +71,37 @@ public final class ChatServer {
     }
 
     ChatServer(SSLContext sslContext, UserStore users, int port, ServerOptions options, Clock clock) {
+        this(sslContext, jsonStorage(users, options), port, options, clock);
+    }
+
+    /** Serves the stores of {@code storage}, which stays the caller's to close. */
+    public ChatServer(SSLContext sslContext, Storage storage, int port, ServerOptions options) {
+        this(sslContext, storage, port, options, Clock.systemUTC());
+    }
+
+    ChatServer(SSLContext sslContext, Storage storage, int port, ServerOptions options, Clock clock) {
         this.sslContext = Objects.requireNonNull(sslContext, "sslContext");
-        this.users = Objects.requireNonNull(users, "users");
+        Objects.requireNonNull(storage, "storage");
         this.requestedPort = port;
         this.options = Objects.requireNonNull(options, "options");
         this.clock = Objects.requireNonNull(clock, "clock");
+        users = storage.users();
+        history = storage.history();
+        groups = storage.groups();
+        profiles = storage.profiles();
+        friends = storage.friends();
+        files = storage.files();
+        fileTransfers = new FileTransfers(this);
+    }
+
+    /** JSON storage in the data directory of {@code options}; it holds nothing that needs closing. */
+    private static Storage jsonStorage(UserStore users, ServerOptions options) {
+        Objects.requireNonNull(options, "options");
         try {
-            history = new HistoryStore(options.dataDir().resolve("history"));
-            groups = new GroupStore(options.dataDir().resolve("groups.json"));
-            profiles = new ProfileStore(options.dataDir().resolve("profiles.json"));
-            friends = new FriendStore(options.dataDir().resolve("friends.json"));
-            files = new FileStore(options.dataDir().resolve("files"));
+            return Storage.json(users, options.dataDir());
         } catch (IOException e) {
             throw new UncheckedIOException("Cannot open server data directory", e);
         }
-        fileTransfers = new FileTransfers(this);
     }
 
     /**

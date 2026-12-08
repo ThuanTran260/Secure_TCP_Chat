@@ -21,6 +21,7 @@ public final class ServerMain {
     static final String PASSWORD_ENV = "CHAT_CERT_PASSWORD";
     static final String DEFAULT_KEYSTORE = "certificates/server/server.p12";
     static final String DEFAULT_USERS = "config/users.properties";
+    private static final String FRIENDS_SEEDED = "friends-seeded";
 
     private ServerMain() {}
 
@@ -83,7 +84,7 @@ public final class ServerMain {
         }, "chat-shutdown"));
 
         try {
-            seedFriendsOnce(server, data.resolve("friends-seeded"), List.of("an", "binh", "chi"));
+            seedFriendsOnce(server, data.resolve(FRIENDS_SEEDED), List.of("an", "binh", "chi"));
         } catch (IOException e) {
             fail("Không thể lưu danh sách bạn bè mặc định: " + e.getMessage());
             return;
@@ -112,6 +113,14 @@ public final class ServerMain {
         if (Files.exists(marker)) return false;
         server.seedFriends(usernames);
         Files.createFile(marker);
+        return true;
+    }
+
+    /** Same as the marker-file form, with the marker kept by the storage the server runs on. */
+    static boolean seedFriendsOnce(ChatServer server, Storage storage, List<String> usernames) throws IOException {
+        if (storage.seeded(FRIENDS_SEEDED)) return false;
+        server.seedFriends(usernames);
+        storage.markSeeded(FRIENDS_SEEDED);
         return true;
     }
 
