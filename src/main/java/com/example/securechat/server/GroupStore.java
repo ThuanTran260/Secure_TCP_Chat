@@ -8,6 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -69,7 +70,7 @@ public final class GroupStore {
         if (members.isEmpty()) {
             Map<String, Group> before = new LinkedHashMap<>(groups);
             groups.remove(id);
-            writeOrRestore(() -> data.delete(id, List.copyOf(groups.values())), before);
+            writeOrRestore(() -> data.delete(id, List.copyOf(groups.values())), before, id);
             return Optional.empty();
         }
         // An owner that is no longer a member makes the compact constructor pick the first remaining member.
@@ -109,7 +110,7 @@ public final class GroupStore {
     private Group commit(Group group) throws IOException {
         Map<String, Group> before = new LinkedHashMap<>(groups);
         groups.put(group.id(), group);
-        writeOrRestore(() -> data.upsert(group, List.copyOf(groups.values())), before);
+        writeOrRestore(() -> data.upsert(group, List.copyOf(groups.values())), before, group.id());
         return group;
     }
 
@@ -120,10 +121,12 @@ public final class GroupStore {
     }
 
     /**
-     * Persists a change already made in memory. On failure the previous state is restored and then
-     * replaced by what the backend holds, because it may have stored the change before failing.
+     * Persists a change already made in memory to the group {@code id}. On failure the previous state is
+     * restored and then replaced by what the backend holds, because it may have stored the change before
+     * failing. When it did, the call succeeds, so that the callers tell the members about the change.
      */
-    private void writeOrRestore(Write write, Map<String, Group> before) throws IOException {
+    private void writeOrRestore(Write write, Map<String, Group> before, String id) throws IOException {
+        Group intended = groups.get(id); // Null after a deletion.
         try {
             write.run();
         } catch (IOException e) {
@@ -131,6 +134,11 @@ public final class GroupStore {
             groups.putAll(before);
             try {
                 replace(loadValid());
+                if (Objects.equals(groups.get(id), intended)) {
+                    ChatServer.LOG.warning("Group write reported a failure but the change is stored: "
+                            + e.getClass().getSimpleName() + ": " + e.getMessage());
+                    return;
+                }
             } catch (IOException reloadFailure) {
                 e.addSuppressed(reloadFailure);
                 ChatServer.LOG.warning("Group reload failed, cached groups may be out of date: "

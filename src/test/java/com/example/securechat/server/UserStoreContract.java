@@ -98,6 +98,69 @@ abstract class UserStoreContract {
         assertEquals(1, storedRows());
     }
 
+    /** The backend can commit and still report a failure; the account is stored, so it was created. */
+    @Test
+    void ambiguousCommitLeavesCacheEqualToDatabase() throws IOException {
+        UserStore store = UserStore.open(losingTheAcknowledgement(data()));
+        String encoded = hash("Dung@123");
+        LogCapture logs = LogCapture.attach(ChatServer.LOG);
+        try {
+            assertEquals(UserStore.RegisterOutcome.CREATED, store.register("dung", encoded));
+
+            assertTrue(logs.contains("write reported a failure but the change is stored: "
+                    + "IOException: simulated lost ack"), logs.messages().toString());
+            assertTrue(logs.messages().stream().noneMatch(m -> m.contains(encoded)), logs.messages().toString());
+        } finally {
+            logs.detach();
+        }
+        assertTrue(store.verify("dung", "Dung@123".toCharArray()));
+        assertEquals(UserStore.RegisterOutcome.TAKEN, store.register("dung", encoded));
+        assertEquals(1, storedRows());
+    }
+
+    @Test
+    void failedWriteThatStoredNothingIsReported() throws IOException {
+        UserData real = data();
+        UserStore store = UserStore.open(new UserData() {
+            @Override
+            public Map<String, String> load() throws IOException {
+                return real.load();
+            }
+
+            @Override
+            public void insert(String username, String encodedHash, Map<String, String> after) throws IOException {
+                throw new IOException("simulated write failure");
+            }
+        });
+
+        assertEquals(UserStore.RegisterOutcome.FAILED, store.register("dung", hash("Dung@123")));
+
+        assertFalse(store.exists("dung"));
+        assertEquals(0, storedRows());
+    }
+
+    @Test
+    void failedWriteThatStoredAnotherHashIsReported() throws IOException {
+        UserData real = data();
+        UserStore store = UserStore.open(new UserData() {
+            @Override
+            public Map<String, String> load() throws IOException {
+                return real.load();
+            }
+
+            @Override
+            public void insert(String username, String encodedHash, Map<String, String> after) throws IOException {
+                String other = hash("Other@123");
+                real.insert(username, other, Map.of(username, other));
+                throw new IOException("simulated write failure");
+            }
+        });
+
+        assertEquals(UserStore.RegisterOutcome.FAILED, store.register("dung", hash("Dung@123")));
+
+        assertFalse(store.verify("dung", "Dung@123".toCharArray()));
+    }
+
     @Test
     void failedReloadKeepsTheCacheAndIsLogged() throws IOException {
         addUsers("an");
@@ -129,6 +192,22 @@ abstract class UserStoreContract {
             @Override
             public void insert(String username, String encodedHash, Map<String, String> after) throws IOException {
                 throw new IOException("simulated write failure");
+            }
+        };
+    }
+
+    /** Commits through {@code real}, then reports a failure, as a dropped connection would. */
+    private static UserData losingTheAcknowledgement(UserData real) {
+        return new UserData() {
+            @Override
+            public Map<String, String> load() throws IOException {
+                return real.load();
+            }
+
+            @Override
+            public void insert(String username, String encodedHash, Map<String, String> after) throws IOException {
+                real.insert(username, encodedHash, after);
+                throw new IOException("simulated lost ack");
             }
         };
     }

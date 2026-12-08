@@ -103,8 +103,13 @@ public final class UserStore {
                     reload();
                     // Only the exception type and message; never the hash or a password.
                     String target = data instanceof PropertiesUserData ? "file" : "database";
-                    ChatServer.LOG.warning("Account " + target + " write failed: "
-                            + e.getClass().getSimpleName() + ": " + e.getMessage());
+                    String cause = e.getClass().getSimpleName() + ": " + e.getMessage();
+                    if (encodedHash.equals(users.get(normalizedUsername))) {
+                        ChatServer.LOG.warning("Account " + target
+                                + " write reported a failure but the change is stored: " + cause);
+                        return RegisterOutcome.CREATED;
+                    }
+                    ChatServer.LOG.warning("Account " + target + " write failed: " + cause);
                     return RegisterOutcome.FAILED;
                 }
             }

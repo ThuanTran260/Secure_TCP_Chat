@@ -142,7 +142,8 @@ public final class ProfileStore {
 
     /**
      * Stores {@code profile} in memory and in the backend. On failure the previous state is restored and then
-     * replaced by what the backend holds, because it may have stored the change before failing.
+     * replaced by what the backend holds, because it may have stored the change before failing. When it did,
+     * the call succeeds, so that the callers tell the other users about the change.
      */
     private void commit(Profile profile) throws IOException {
         Map<String, Profile> before = new LinkedHashMap<>(profiles);
@@ -154,6 +155,11 @@ public final class ProfileStore {
             profiles.putAll(before);
             try {
                 replace(data.load());
+                if (profile.equals(profiles.get(profile.username()))) {
+                    ChatServer.LOG.warning("Profile write reported a failure but the change is stored: "
+                            + e.getClass().getSimpleName() + ": " + e.getMessage());
+                    return;
+                }
             } catch (IOException reloadFailure) {
                 e.addSuppressed(reloadFailure);
                 ChatServer.LOG.warning("Profile reload failed, cached profiles may be out of date: "

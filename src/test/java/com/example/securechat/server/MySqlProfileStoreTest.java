@@ -1,13 +1,11 @@
 package com.example.securechat.server;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.example.securechat.testsupport.MySqlTestDb;
 import java.io.IOException;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
-import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -54,34 +52,5 @@ class MySqlProfileStoreTest extends ProfileStoreContract {
             }
         });
         assertEquals("2004-02-29", stored);
-    }
-
-    @Test
-    void ambiguousCommitLeavesCacheEqualToDatabase() throws IOException {
-        addUsers("an");
-        open().update("an", "An", null);
-        ProfileStore store = new ProfileStore(losingTheAcknowledgement(data()));
-
-        IOException thrown = assertThrows(IOException.class, () -> store.update("an", "Mới", null));
-
-        assertEquals("simulated lost ack", thrown.getMessage());
-        assertEquals("Mới", store.get("an").displayName());
-        assertEquals(store.get("an"), open().get("an"));
-    }
-
-    /** Commits through {@code real}, then reports a failure, as a dropped connection would. */
-    private static ProfileData losingTheAcknowledgement(ProfileData real) {
-        return new ProfileData() {
-            @Override
-            public List<ProfileStore.Profile> load() throws IOException {
-                return real.load();
-            }
-
-            @Override
-            public void upsert(ProfileStore.Profile profile, List<ProfileStore.Profile> after) throws IOException {
-                real.upsert(profile, after);
-                throw new IOException("simulated lost ack");
-            }
-        };
     }
 }

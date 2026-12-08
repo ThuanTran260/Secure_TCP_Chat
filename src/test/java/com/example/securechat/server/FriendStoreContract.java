@@ -118,6 +118,40 @@ abstract class FriendStoreContract {
         assertArrayEquals(new String[] {"chi", "dung", "binh"}, open().relationsOf("an").keySet().toArray());
     }
 
+    /** The backend can commit and still report a failure; the change is stored, so it is not a failed one. */
+    @Test
+    void ambiguousCommitLeavesCacheEqualToDatabase() throws IOException {
+        addUsers("an", "binh");
+        FriendStore store = new FriendStore(losingTheAcknowledgement(data()));
+        LogCapture logs = LogCapture.attach(ChatServer.LOG);
+        try {
+            assertEquals(OUTGOING, store.request("an", "binh"));
+
+            assertTrue(logs.contains("Friend write reported a failure but the change is stored: "
+                    + "IOException: simulated lost ack"), logs.messages().toString());
+        } finally {
+            logs.detach();
+        }
+        assertEquals(Map.of("binh", OUTGOING), store.relationsOf("an"));
+        assertEquals(Map.of("binh", OUTGOING), open().relationsOf("an"));
+        // The cache knows the row exists, so asking again does not insert it twice.
+        assertEquals(OUTGOING, store.request("an", "binh"));
+    }
+
+    @Test
+    void failedWriteThatStoredNothingIsReported() throws IOException {
+        addUsers("an", "binh", "chi");
+        open().makeFriends("an", "chi");
+        IOException writeFailure = new IOException("simulated write failure");
+        FriendStore store = new FriendStore(refusingWrites(data(), writeFailure));
+
+        assertSame(writeFailure, assertThrows(IOException.class, () -> store.request("an", "binh")));
+        assertSame(writeFailure, assertThrows(IOException.class, () -> store.unfriend("an", "chi")));
+
+        assertEquals(Map.of("chi", FRIENDS), store.relationsOf("an"));
+        assertEquals(Map.of("chi", FRIENDS), open().relationsOf("an"));
+    }
+
     @Test
     void failedReloadKeepsThePreviousStateAndIsLogged() throws IOException {
         addUsers("an", "binh");
@@ -151,6 +185,36 @@ abstract class FriendStoreContract {
             public FriendStore.Snapshot load() throws IOException {
                 if (loaded) throw new IOException("simulated reload failure");
                 loaded = true;
+                return real.load();
+            }
+
+            @Override
+            public void write(FriendDelta delta, FriendStore.Snapshot after) throws IOException {
+                throw writeFailure;
+            }
+        };
+    }
+
+    /** Commits through {@code real}, then reports a failure, as a dropped connection would. */
+    private static FriendData losingTheAcknowledgement(FriendData real) {
+        return new FriendData() {
+            @Override
+            public FriendStore.Snapshot load() throws IOException {
+                return real.load();
+            }
+
+            @Override
+            public void write(FriendDelta delta, FriendStore.Snapshot after) throws IOException {
+                real.write(delta, after);
+                throw new IOException("simulated lost ack");
+            }
+        };
+    }
+
+    private static FriendData refusingWrites(FriendData real, IOException writeFailure) {
+        return new FriendData() {
+            @Override
+            public FriendStore.Snapshot load() throws IOException {
                 return real.load();
             }
 

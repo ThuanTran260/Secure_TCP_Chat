@@ -93,6 +93,70 @@ abstract class ProfileStoreContract {
         assertNull(reloaded.birthDate());
     }
 
+    /** The backend can commit and still report a failure; the change is stored, so it is not a failed one. */
+    @Test
+    void ambiguousCommitLeavesCacheEqualToDatabase() throws IOException {
+        addUsers("an");
+        open().update("an", "An", null);
+        ProfileStore store = new ProfileStore(losingTheAcknowledgement(data()));
+        LogCapture logs = LogCapture.attach(ChatServer.LOG);
+        try {
+            ProfileStore.Profile updated = store.update("an", "Mới", null);
+
+            assertEquals("Mới", updated.displayName());
+            assertTrue(logs.contains("Profile write reported a failure but the change is stored: "
+                    + "IOException: simulated lost ack"), logs.messages().toString());
+        } finally {
+            logs.detach();
+        }
+        assertEquals("Mới", store.get("an").displayName());
+        assertEquals(store.get("an"), open().get("an"));
+    }
+
+    @Test
+    void failedWriteThatStoredNothingOrSomethingElseIsReported() throws IOException {
+        addUsers("an", "binh");
+        ProfileStore.Profile created = open().update("an", "An", null);
+        IOException writeFailure = new IOException("simulated write failure");
+        ProfileData real = data();
+        ProfileStore store = new ProfileStore(new ProfileData() {
+            @Override
+            public List<ProfileStore.Profile> load() throws IOException {
+                return real.load();
+            }
+
+            @Override
+            public void upsert(ProfileStore.Profile profile, List<ProfileStore.Profile> after) throws IOException {
+                throw writeFailure;
+            }
+        });
+
+        // A change to a stored profile, and a first one.
+        assertSame(writeFailure, assertThrows(IOException.class, () -> store.update("an", "Mới", null)));
+        assertSame(writeFailure, assertThrows(IOException.class, () -> store.update("binh", "Bình", null)));
+
+        assertEquals(created, store.get("an"));
+        assertEquals(List.of(created), store.customProfiles());
+        assertEquals(List.of(created), open().customProfiles());
+
+        ProfileStore different = new ProfileStore(new ProfileData() {
+            @Override
+            public List<ProfileStore.Profile> load() throws IOException {
+                return real.load();
+            }
+
+            @Override
+            public void upsert(ProfileStore.Profile profile, List<ProfileStore.Profile> after) throws IOException {
+                ProfileStore.Profile other = new ProfileStore.Profile("an", "Khác", null, null, null, null, null);
+                real.upsert(other, List.of(other));
+                throw writeFailure;
+            }
+        });
+
+        assertSame(writeFailure, assertThrows(IOException.class, () -> different.update("an", "Mới", null)));
+        assertEquals("Khác", different.get("an").displayName());
+    }
+
     @Test
     void failedReloadKeepsThePreviousStateAndIsLogged() throws IOException {
         addUsers("an", "binh");
@@ -134,6 +198,22 @@ abstract class ProfileStoreContract {
             @Override
             public void upsert(ProfileStore.Profile profile, List<ProfileStore.Profile> after) throws IOException {
                 throw writeFailure;
+            }
+        };
+    }
+
+    /** Commits through {@code real}, then reports a failure, as a dropped connection would. */
+    private static ProfileData losingTheAcknowledgement(ProfileData real) {
+        return new ProfileData() {
+            @Override
+            public List<ProfileStore.Profile> load() throws IOException {
+                return real.load();
+            }
+
+            @Override
+            public void upsert(ProfileStore.Profile profile, List<ProfileStore.Profile> after) throws IOException {
+                real.upsert(profile, after);
+                throw new IOException("simulated lost ack");
             }
         };
     }

@@ -147,17 +147,25 @@ public final class FriendStore {
 
     /**
      * Persists a change already made in memory. On failure the previous state is restored and then
-     * replaced by what the backend holds, because it may have stored the change before failing.
+     * replaced by what the backend holds, because it may have stored the change before failing. When
+     * it did, the call succeeds, so that the callers tell the users about the change.
      */
     private void writeOrRestore(FriendDelta delta, Set<Friendship> previousFriendships,
             Set<Request> previousRequests) throws IOException {
+        Snapshot after = new Snapshot(List.copyOf(friendships), List.copyOf(requests));
         try {
-            data.write(delta, new Snapshot(List.copyOf(friendships), List.copyOf(requests)));
+            data.write(delta, after);
         } catch (IOException e) {
             replace(previousFriendships, previousRequests);
             try {
                 Snapshot stored = data.load();
                 replace(stored.friendships(), stored.requests());
+                if (friendships.equals(Set.copyOf(after.friendships()))
+                        && requests.equals(Set.copyOf(after.requests()))) {
+                    ChatServer.LOG.warning("Friend write reported a failure but the change is stored: "
+                            + e.getClass().getSimpleName() + ": " + e.getMessage());
+                    return;
+                }
             } catch (IOException reloadFailure) {
                 e.addSuppressed(reloadFailure);
                 ChatServer.LOG.warning("Friend reload failed, cached friendships may be out of date: "

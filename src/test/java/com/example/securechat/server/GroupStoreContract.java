@@ -84,6 +84,91 @@ abstract class GroupStoreContract {
         assertNothingStoredFor(created.id());
     }
 
+    /** The backend can commit and still report a failure; the change is stored, so it is not a failed one. */
+    @Test
+    void ambiguousCommitLeavesCacheEqualToDatabase() throws IOException {
+        addUsers("an", "binh");
+        GroupStore.Group created = open().create("Nhóm", "an", List.of("binh"));
+        GroupStore store = new GroupStore(losingTheAcknowledgement(data()));
+        LogCapture logs = LogCapture.attach(ChatServer.LOG);
+        try {
+            GroupStore.Group renamed = store.rename(created.id(), "Mới");
+
+            assertEquals("Mới", renamed.name());
+            assertStoredDespiteFailureLogged(logs);
+        } finally {
+            logs.detach();
+        }
+        assertEquals("Mới", store.find(created.id()).orElseThrow().name());
+        assertEquals(store.groupsOf("an"), open().groupsOf("an"));
+    }
+
+    @Test
+    void ambiguousCommitOfTheLastMemberLeavingDeletesTheGroup() throws IOException {
+        addUsers("an", "binh");
+        GroupStore setup = open();
+        GroupStore.Group created = setup.create("Nhóm", "an", List.of("binh"));
+        setup.removeMember(created.id(), "an");
+        GroupStore store = new GroupStore(losingTheAcknowledgement(data()));
+        LogCapture logs = LogCapture.attach(ChatServer.LOG);
+        try {
+            assertEquals(Optional.empty(), store.removeMember(created.id(), "binh"));
+
+            assertStoredDespiteFailureLogged(logs);
+        } finally {
+            logs.detach();
+        }
+        assertTrue(store.find(created.id()).isEmpty());
+        assertTrue(open().find(created.id()).isEmpty());
+        assertNothingStoredFor(created.id());
+    }
+
+    @Test
+    void lastMemberLeavingWithAFailedWriteKeepsTheGroup() throws IOException {
+        addUsers("an", "binh");
+        GroupStore setup = open();
+        GroupStore.Group created = setup.create("Nhóm", "an", List.of("binh"));
+        GroupStore.Group left = setup.removeMember(created.id(), "an").orElseThrow();
+        IOException writeFailure = new IOException("simulated write failure");
+        GroupStore store = new GroupStore(refusingWrites(data(), writeFailure));
+
+        assertSame(writeFailure,
+                assertThrows(IOException.class, () -> store.removeMember(created.id(), "binh")));
+
+        assertEquals(Optional.of(left), store.find(created.id()));
+        assertEquals(Optional.of(left), open().find(created.id()));
+    }
+
+    @Test
+    void failedWriteThatStoredSomethingElseIsReported() throws IOException {
+        addUsers("an", "binh");
+        GroupStore.Group created = open().create("Nhóm", "an", List.of("binh"));
+        IOException writeFailure = new IOException("simulated write failure");
+        GroupData real = data();
+        GroupStore store = new GroupStore(new GroupData() {
+            @Override
+            public List<GroupStore.Group> load() throws IOException {
+                return real.load();
+            }
+
+            @Override
+            public void upsert(GroupStore.Group group, List<GroupStore.Group> after) throws IOException {
+                GroupStore.Group other = new GroupStore.Group(group.id(), "Khác", group.members(), group.owner());
+                real.upsert(other, List.of(other));
+                throw writeFailure;
+            }
+
+            @Override
+            public void delete(String groupId, List<GroupStore.Group> after) throws IOException {
+                throw writeFailure;
+            }
+        });
+
+        assertSame(writeFailure, assertThrows(IOException.class, () -> store.rename(created.id(), "Mới")));
+
+        assertEquals("Khác", store.find(created.id()).orElseThrow().name());
+    }
+
     @Test
     void groupsOfKeepsCreationOrderAfterRestart() throws IOException {
         addUsers("an", "binh", "chi");
@@ -146,6 +231,52 @@ abstract class GroupStoreContract {
             public List<GroupStore.Group> load() throws IOException {
                 if (loaded) throw new IOException("simulated reload failure");
                 loaded = true;
+                return real.load();
+            }
+
+            @Override
+            public void upsert(GroupStore.Group group, List<GroupStore.Group> after) throws IOException {
+                throw writeFailure;
+            }
+
+            @Override
+            public void delete(String groupId, List<GroupStore.Group> after) throws IOException {
+                throw writeFailure;
+            }
+        };
+    }
+
+    private static void assertStoredDespiteFailureLogged(LogCapture logs) {
+        assertTrue(logs.contains("Group write reported a failure but the change is stored: "
+                + "IOException: simulated lost ack"), logs.messages().toString());
+    }
+
+    /** Commits through {@code real}, then reports a failure, as a dropped connection would. */
+    private static GroupData losingTheAcknowledgement(GroupData real) {
+        return new GroupData() {
+            @Override
+            public List<GroupStore.Group> load() throws IOException {
+                return real.load();
+            }
+
+            @Override
+            public void upsert(GroupStore.Group group, List<GroupStore.Group> after) throws IOException {
+                real.upsert(group, after);
+                throw new IOException("simulated lost ack");
+            }
+
+            @Override
+            public void delete(String groupId, List<GroupStore.Group> after) throws IOException {
+                real.delete(groupId, after);
+                throw new IOException("simulated lost ack");
+            }
+        };
+    }
+
+    private static GroupData refusingWrites(GroupData real, IOException writeFailure) {
+        return new GroupData() {
+            @Override
+            public List<GroupStore.Group> load() throws IOException {
                 return real.load();
             }
 

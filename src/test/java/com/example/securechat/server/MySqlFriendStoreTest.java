@@ -1,8 +1,6 @@
 package com.example.securechat.server;
 
-import static com.example.securechat.server.FriendStore.Relation.OUTGOING;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.example.securechat.testsupport.MySqlTestDb;
 import java.io.IOException;
@@ -10,7 +8,6 @@ import java.sql.ResultSet;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -42,20 +39,6 @@ class MySqlFriendStoreTest extends FriendStoreContract {
     }
 
     @Test
-    void ambiguousCommitLeavesCacheEqualToDatabase() throws IOException {
-        addUsers("an", "binh");
-        FriendStore store = new FriendStore(losingTheAcknowledgement(data()));
-
-        IOException thrown = assertThrows(IOException.class, () -> store.request("an", "binh"));
-
-        assertEquals("simulated lost ack", thrown.getMessage());
-        assertEquals(Map.of("binh", OUTGOING), store.relationsOf("an"));
-        assertEquals(Map.of("binh", OUTGOING), open().relationsOf("an"));
-        // The cache knows the row exists, so asking again does not insert it twice.
-        assertEquals(OUTGOING, store.request("an", "binh"));
-    }
-
-    @Test
     void friendshipRowIsSortedPair() throws IOException {
         addUsers("an", "binh");
         FriendStore store = open();
@@ -71,21 +54,5 @@ class MySqlFriendStoreTest extends FriendStoreContract {
             return found;
         });
         assertEquals(List.of("an,binh"), rows);
-    }
-
-    /** Commits through {@code real}, then reports a failure, as a dropped connection would. */
-    private static FriendData losingTheAcknowledgement(FriendData real) {
-        return new FriendData() {
-            @Override
-            public FriendStore.Snapshot load() throws IOException {
-                return real.load();
-            }
-
-            @Override
-            public void write(FriendDelta delta, FriendStore.Snapshot after) throws IOException {
-                real.write(delta, after);
-                throw new IOException("simulated lost ack");
-            }
-        };
     }
 }
