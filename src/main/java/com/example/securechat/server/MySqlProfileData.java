@@ -1,6 +1,7 @@
 package com.example.securechat.server;
 
 import java.io.IOException;
+import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -39,19 +40,24 @@ final class MySqlProfileData implements ProfileData {
     @Override
     public void upsert(ProfileStore.Profile profile, List<ProfileStore.Profile> after) throws IOException {
         db.inTransaction(c -> {
-            try (PreparedStatement save = c.prepareStatement(
-                    "INSERT INTO profiles "
-                            + "(username, display_name, avatar_file_id, birth_date, gender, bio, cover_file_id) "
-                            + "VALUES (?, ?, ?, ?, ?, ?, ?) "
-                            + "ON DUPLICATE KEY UPDATE display_name = ?, avatar_file_id = ?, birth_date = ?, "
-                            + "gender = ?, bio = ?, cover_file_id = ?")) {
-                save.setString(1, profile.username());
-                bindColumns(save, 2, profile);
-                bindColumns(save, 8, profile);
-                save.executeUpdate();
-            }
+            saveRow(c, profile);
             return null;
         });
+    }
+
+    /** Writes one profile row on the caller's transaction. */
+    static void saveRow(Connection c, ProfileStore.Profile profile) throws SQLException {
+        try (PreparedStatement save = c.prepareStatement(
+                "INSERT INTO profiles "
+                        + "(username, display_name, avatar_file_id, birth_date, gender, bio, cover_file_id) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?) "
+                        + "ON DUPLICATE KEY UPDATE display_name = ?, avatar_file_id = ?, birth_date = ?, "
+                        + "gender = ?, bio = ?, cover_file_id = ?")) {
+            save.setString(1, profile.username());
+            bindColumns(save, 2, profile);
+            bindColumns(save, 8, profile);
+            save.executeUpdate();
+        }
     }
 
     /** Binds every column but the username, in statement order, starting at parameter {@code first}. */

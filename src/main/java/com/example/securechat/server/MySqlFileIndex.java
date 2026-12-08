@@ -2,6 +2,7 @@ package com.example.securechat.server;
 
 import com.example.securechat.model.ConversationIds;
 import java.io.IOException;
+import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -24,22 +25,27 @@ final class MySqlFileIndex implements FileIndex {
     @Override
     public void insert(FileStore.FileMeta meta, long uploadedAt) throws IOException {
         db.inTransaction(c -> {
-            try (PreparedStatement insert = c.prepareStatement(
-                    "INSERT INTO files (file_id, conversation_id, uploader, file_name, mime, size, kind, caption, "
-                            + "uploaded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
-                insert.setString(1, meta.fileId());
-                insert.setString(2, meta.conversationId());
-                insert.setString(3, meta.uploader());
-                insert.setString(4, meta.fileName());
-                insert.setString(5, meta.mime());
-                insert.setLong(6, meta.size());
-                insert.setString(7, meta.kind());
-                insert.setString(8, meta.caption());
-                insert.setLong(9, uploadedAt);
-                insert.executeUpdate();
-            }
+            insertRow(c, meta, uploadedAt);
             return null;
         });
+    }
+
+    /** Writes one file row on the caller's transaction. */
+    static void insertRow(Connection c, FileStore.FileMeta meta, long uploadedAt) throws SQLException {
+        try (PreparedStatement insert = c.prepareStatement(
+                "INSERT INTO files (file_id, conversation_id, uploader, file_name, mime, size, kind, caption, "
+                        + "uploaded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")) {
+            insert.setString(1, meta.fileId());
+            insert.setString(2, meta.conversationId());
+            insert.setString(3, meta.uploader());
+            insert.setString(4, meta.fileName());
+            insert.setString(5, meta.mime());
+            insert.setLong(6, meta.size());
+            insert.setString(7, meta.kind());
+            insert.setString(8, meta.caption());
+            insert.setLong(9, uploadedAt);
+            insert.executeUpdate();
+        }
     }
 
     @Override

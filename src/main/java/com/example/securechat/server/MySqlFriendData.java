@@ -47,14 +47,20 @@ final class MySqlFriendData implements FriendData {
             for (FriendStore.Request r : delta.removeRequests()) {
                 update(c, "DELETE FROM friend_requests WHERE from_user = ? AND to_user = ?", r.from(), r.to());
             }
-            for (FriendStore.Friendship f : delta.addFriends()) {
-                update(c, "INSERT INTO friendships (user_a, user_b) VALUES (?, ?)", f.first(), f.second());
-            }
-            for (FriendStore.Request r : delta.addRequests()) {
-                update(c, "INSERT INTO friend_requests (from_user, to_user) VALUES (?, ?)", r.from(), r.to());
-            }
+            for (FriendStore.Friendship f : delta.addFriends()) insertFriendship(c, f);
+            for (FriendStore.Request r : delta.addRequests()) insertRequest(c, r);
             return null;
         });
+    }
+
+    /** Writes one friendship row on the caller's transaction; rows are read back in insertion order. */
+    static void insertFriendship(Connection c, FriendStore.Friendship f) throws SQLException {
+        update(c, "INSERT INTO friendships (user_a, user_b) VALUES (?, ?)", f.first(), f.second());
+    }
+
+    /** Writes one request row on the caller's transaction; rows are read back in insertion order. */
+    static void insertRequest(Connection c, FriendStore.Request r) throws SQLException {
+        update(c, "INSERT INTO friend_requests (from_user, to_user) VALUES (?, ?)", r.from(), r.to());
     }
 
     private static void update(Connection c, String sql, String first, String second) throws SQLException {

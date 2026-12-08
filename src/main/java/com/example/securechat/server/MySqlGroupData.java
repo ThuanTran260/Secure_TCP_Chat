@@ -1,6 +1,7 @@
 package com.example.securechat.server;
 
 import java.io.IOException;
+import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -46,32 +47,37 @@ final class MySqlGroupData implements GroupData {
     @Override
     public void upsert(GroupStore.Group group, List<GroupStore.Group> after) throws IOException {
         db.inTransaction(c -> {
-            try (PreparedStatement save = c.prepareStatement(
-                    "INSERT INTO chat_groups (id, name, owner) VALUES (?, ?, ?) "
-                            + "ON DUPLICATE KEY UPDATE name = ?, owner = ?")) {
-                save.setString(1, group.id());
-                save.setString(2, group.name());
-                save.setString(3, group.owner());
-                save.setString(4, group.name());
-                save.setString(5, group.owner());
-                save.executeUpdate();
-            }
-            try (PreparedStatement clear = c.prepareStatement("DELETE FROM group_members WHERE group_id = ?")) {
-                clear.setString(1, group.id());
-                clear.executeUpdate();
-            }
-            try (PreparedStatement insert = c.prepareStatement(
-                    "INSERT INTO group_members (group_id, username, join_order) VALUES (?, ?, ?)")) {
-                for (int order = 0; order < group.members().size(); order++) {
-                    insert.setString(1, group.id());
-                    insert.setString(2, group.members().get(order));
-                    insert.setInt(3, order);
-                    insert.addBatch();
-                }
-                insert.executeBatch();
-            }
+            saveRows(c, group);
             return null;
         });
+    }
+
+    /** Writes the group row and its member rows on the caller's transaction. */
+    static void saveRows(Connection c, GroupStore.Group group) throws SQLException {
+        try (PreparedStatement save = c.prepareStatement(
+                "INSERT INTO chat_groups (id, name, owner) VALUES (?, ?, ?) "
+                        + "ON DUPLICATE KEY UPDATE name = ?, owner = ?")) {
+            save.setString(1, group.id());
+            save.setString(2, group.name());
+            save.setString(3, group.owner());
+            save.setString(4, group.name());
+            save.setString(5, group.owner());
+            save.executeUpdate();
+        }
+        try (PreparedStatement clear = c.prepareStatement("DELETE FROM group_members WHERE group_id = ?")) {
+            clear.setString(1, group.id());
+            clear.executeUpdate();
+        }
+        try (PreparedStatement insert = c.prepareStatement(
+                "INSERT INTO group_members (group_id, username, join_order) VALUES (?, ?, ?)")) {
+            for (int order = 0; order < group.members().size(); order++) {
+                insert.setString(1, group.id());
+                insert.setString(2, group.members().get(order));
+                insert.setInt(3, order);
+                insert.addBatch();
+            }
+            insert.executeBatch();
+        }
     }
 
     /** The member rows go with the group through {@code ON DELETE CASCADE}. */

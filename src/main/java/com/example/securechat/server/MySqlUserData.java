@@ -1,8 +1,10 @@
 package com.example.securechat.server;
 
 import java.io.IOException;
+import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -34,15 +36,20 @@ final class MySqlUserData implements UserData {
     /** Stores several new accounts, all or none. */
     void insertAll(Map<String, String> usernameToEncoded) throws IOException {
         db.inTransaction(c -> {
-            try (PreparedStatement insert = c.prepareStatement(
-                    "INSERT INTO users (username, password_hash) VALUES (?, ?)")) {
-                for (Map.Entry<String, String> account : usernameToEncoded.entrySet()) {
-                    insert.setString(1, account.getKey());
-                    insert.setString(2, account.getValue());
-                    insert.executeUpdate();
-                }
-            }
+            insertRows(c, usernameToEncoded);
             return null;
         });
+    }
+
+    /** Writes the account rows on the caller's connection and transaction. */
+    static void insertRows(Connection c, Map<String, String> usernameToEncoded) throws SQLException {
+        try (PreparedStatement insert = c.prepareStatement(
+                "INSERT INTO users (username, password_hash) VALUES (?, ?)")) {
+            for (Map.Entry<String, String> account : usernameToEncoded.entrySet()) {
+                insert.setString(1, account.getKey());
+                insert.setString(2, account.getValue());
+                insert.executeUpdate();
+            }
+        }
     }
 }

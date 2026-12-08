@@ -4,8 +4,10 @@ import com.example.securechat.model.ChatMessage;
 import com.example.securechat.model.InvalidMessageException;
 import com.example.securechat.model.JsonCodec;
 import java.io.IOException;
+import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -21,19 +23,24 @@ final class MySqlHistoryData implements HistoryData {
     @Override
     public void append(String conversationId, ChatMessage stored) throws IOException {
         db.inTransaction(c -> {
-            try (PreparedStatement insert = c.prepareStatement(
-                    "INSERT INTO messages (conversation_id, type, sender, content, sent_at, payload) "
-                            + "VALUES (?, ?, ?, ?, ?, ?)")) {
-                insert.setString(1, conversationId);
-                insert.setString(2, stored.getType());
-                insert.setString(3, stored.getFrom());
-                insert.setString(4, stored.getContent());
-                insert.setObject(5, stored.getTimestamp());
-                insert.setString(6, JsonCodec.encode(stored));
-                insert.executeUpdate();
-            }
+            insertRow(c, conversationId, stored);
             return null;
         });
+    }
+
+    /** Writes one message row on the caller's transaction; a conversation is read back in insertion order. */
+    static void insertRow(Connection c, String conversationId, ChatMessage stored) throws SQLException {
+        try (PreparedStatement insert = c.prepareStatement(
+                "INSERT INTO messages (conversation_id, type, sender, content, sent_at, payload) "
+                        + "VALUES (?, ?, ?, ?, ?, ?)")) {
+            insert.setString(1, conversationId);
+            insert.setString(2, stored.getType());
+            insert.setString(3, stored.getFrom());
+            insert.setString(4, stored.getContent());
+            insert.setObject(5, stored.getTimestamp());
+            insert.setString(6, JsonCodec.encode(stored));
+            insert.executeUpdate();
+        }
     }
 
     @Override

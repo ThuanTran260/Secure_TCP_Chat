@@ -28,7 +28,7 @@ public final class ServerMain {
     private static final String JSON = "json";
     private static final String MYSQL = "mysql";
     private static final String CONFIG_FAILED = "Không thể đọc cấu hình TLS hoặc người dùng: ";
-    private static final String FRIENDS_SEEDED = "friends-seeded";
+    static final String FRIENDS_SEEDED = "friends-seeded";
 
     private ServerMain() {}
 

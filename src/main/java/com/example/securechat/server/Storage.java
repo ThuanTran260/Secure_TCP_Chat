@@ -12,8 +12,10 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.Objects;
 import java.util.UUID;
 
@@ -26,11 +28,11 @@ import java.util.UUID;
  * check it before they build the file store.
  */
 public final class Storage implements AutoCloseable {
-    private static final String USED_BY_MYSQL =
+    static final String USED_BY_MYSQL =
             "Thư mục dữ liệu đang được dùng cho MySQL, hãy chọn thư mục khác cho chế độ JSON: ";
     private static final String DIR_MISMATCH = "Thư mục dữ liệu không khớp với cơ sở dữ liệu: ";
     private static final String STORE_ID_FILE = ".store-id";
-    private static final String STORE_ID_KEY = "files_store_id";
+    static final String STORE_ID_KEY = "files_store_id";
 
     private final UserStore users;
     private final HistoryStore history;
@@ -126,13 +128,27 @@ public final class Storage implements AutoCloseable {
             return;
         }
         db.inTransaction(c -> {
-            try (PreparedStatement insert = c.prepareStatement(
-                    "INSERT INTO server_meta (name, value) VALUES (?, '1') ON DUPLICATE KEY UPDATE value = '1'")) {
-                insert.setString(1, key);
-                insert.executeUpdate();
-            }
+            markSeededRow(c, key);
             return null;
         });
+    }
+
+    /** Records in {@code server_meta}, on the caller's transaction, that the setup step {@code key} has run. */
+    static void markSeededRow(Connection c, String key) throws SQLException {
+        try (PreparedStatement insert = c.prepareStatement(
+                "INSERT INTO server_meta (name, value) VALUES (?, '1') ON DUPLICATE KEY UPDATE value = '1'")) {
+            insert.setString(1, key);
+            insert.executeUpdate();
+        }
+    }
+
+    /** Writes, on the caller's transaction, the id that ties the database to its data directory. */
+    static void insertStoreId(Connection c, String id) throws SQLException {
+        try (PreparedStatement insert = c.prepareStatement("INSERT INTO server_meta (name, value) VALUES (?, ?)")) {
+            insert.setString(1, STORE_ID_KEY);
+            insert.setString(2, id);
+            insert.executeUpdate();
+        }
     }
 
     @Override
@@ -157,12 +173,7 @@ public final class Storage implements AutoCloseable {
             if (holdsContent(filesDir)) throw new IOException(DIR_MISMATCH + dataDir);
             String id = UUID.randomUUID().toString();
             db.inTransaction(c -> {
-                try (PreparedStatement insert = c.prepareStatement(
-                        "INSERT INTO server_meta (name, value) VALUES (?, ?)")) {
-                    insert.setString(1, STORE_ID_KEY);
-                    insert.setString(2, id);
-                    insert.executeUpdate();
-                }
+                insertStoreId(c, id);
                 return null;
             });
             writeStoreId(filesDir, id);
@@ -199,7 +210,7 @@ public final class Storage implements AutoCloseable {
      * Writes beside the target, flushes to disk and then moves into place: a half-written or empty id would
      * lock the directory out of its database.
      */
-    private static void writeStoreId(Path filesDir, String id) throws IOException {
+    static void writeStoreId(Path filesDir, String id) throws IOException {
         Files.createDirectories(filesDir);
         Path temporary = Files.createTempFile(filesDir, "store-id-", ".tmp");
         try {
