@@ -415,8 +415,8 @@ public final class DbImportTool {
         Set<String> ids = index.ids();
         int dangling = 0;
         int damaged = 0;
-        // Only a document that does not parse is left out. Any other read failure may pass, so it stops the
-        // import: a file skipped now could not be imported later into the then used database.
+        // Only a document that does not parse is left out. Any other read failure may be temporary, so it stops
+        // the import: a file skipped now could not be imported later into the then non-empty database.
         for (String id : ids) {
             FileStore.FileMeta meta;
             try {
@@ -510,7 +510,8 @@ public final class DbImportTool {
             }
         }
         for (ProfileStore.Profile profile : source.profiles()) {
-            if (profile.displayName() == null || (profile.gender() != null && !ProfileStore.GENDERS.contains(profile.gender()))
+            if (profile.displayName() == null
+                    || (profile.gender() != null && !ProfileStore.GENDERS.contains(profile.gender()))
                     || !isDate(profile.birthDate())) {
                 throw new IOException("profiles.json có hồ sơ không hợp lệ của " + profile.username());
             }
