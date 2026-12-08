@@ -31,20 +31,9 @@ public final class MySqlTestDb {
         return env("CHAT_TEST_DB_PASSWORD").toCharArray();
     }
 
-    /** Opens the test database, keeping its rows unless an earlier test left the schema broken. */
+    /** Opens the test database as it is: a mismatched schema fails here and nothing is dropped. */
     public static Database open() throws IOException {
-        try {
-            return Database.open(url(), user(), password());
-        } catch (IOException e) {
-            if (!e.getMessage().startsWith("Cấu trúc cơ sở dữ liệu không khớp:")) throw e;
-            try (Connection c = DriverManager.getConnection(url(), user(), new String(password()))) {
-                dropTables(c);
-            } catch (SQLException dropFailure) {
-                e.addSuppressed(dropFailure);
-                throw e;
-            }
-            return Database.open(url(), user(), password());
-        }
+        return Database.open(url(), user(), password());
     }
 
     /** Drops every application table and creates them again, empty. */
@@ -58,6 +47,16 @@ public final class MySqlTestDb {
             }
             return null;
         });
+    }
+
+    /** Same as {@link #reset(Database)}, for a schema so damaged that {@link #open()} refuses it. */
+    public static void reset() throws IOException {
+        try (Connection c = DriverManager.getConnection(url(), user(), new String(password()))) {
+            dropTables(c);
+            Schema.ensure(c);
+        } catch (SQLException e) {
+            throw new IOException(e.getClass().getSimpleName() + ": " + e.getMessage(), e);
+        }
     }
 
     public static void insertUsers(Database db, String... usernames) throws IOException {

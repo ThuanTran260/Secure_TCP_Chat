@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.example.securechat.testsupport.MySqlTestDb;
 import java.io.IOException;
 import java.sql.Connection;
+import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -24,6 +25,8 @@ class DatabaseTest {
     private static final String MISMATCH = "Cấu trúc cơ sở dữ liệu không khớp:";
 
     private Database db;
+    /** Set by a test before it damages the schema, so that the next test gets a good one again. */
+    private boolean schemaBroken;
 
     @BeforeEach
     void openEmptyDatabase() throws IOException {
@@ -32,8 +35,9 @@ class DatabaseTest {
     }
 
     @AfterEach
-    void close() {
+    void closeAndRepair() throws IOException {
         if (db != null) db.close();
+        if (schemaBroken) MySqlTestDb.reset();
     }
 
     @Test
@@ -86,6 +90,7 @@ class DatabaseTest {
 
     @Test
     void droppedColumnRefused() throws IOException {
+        schemaBroken = true;
         execute("ALTER TABLE profiles DROP COLUMN bio");
         db.close();
 
@@ -96,6 +101,7 @@ class DatabaseTest {
 
     @Test
     void newerSchemaVersionRefused() throws IOException {
+        schemaBroken = true;
         execute("UPDATE server_meta SET value = '2' WHERE name = 'schema_version'");
         db.close();
 
@@ -104,6 +110,28 @@ class DatabaseTest {
             IOException refused = assertThrows(IOException.class, DatabaseTest::openAgain);
             assertTrue(refused.getMessage().startsWith(MISMATCH), refused.getMessage());
             assertTrue(refused.getMessage().contains("schema_version"), refused.getMessage());
+        }
+    }
+
+    @Test
+    void testHelperNeverDropsAMismatchedDatabase() throws IOException, SQLException {
+        MySqlTestDb.insertUsers(db, "an");
+        schemaBroken = true;
+        execute("UPDATE server_meta SET value = '2' WHERE name = 'schema_version'");
+        db.close();
+
+        IOException refused = assertThrows(IOException.class, () -> MySqlTestDb.open().close());
+        assertTrue(refused.getMessage().startsWith(MISMATCH), refused.getMessage());
+
+        // The rows are still there: repair the version by hand and look.
+        try (Connection c = DriverManager.getConnection(
+                        MySqlTestDb.url(), MySqlTestDb.user(), new String(MySqlTestDb.password()));
+                Statement statement = c.createStatement()) {
+            statement.executeUpdate("UPDATE server_meta SET value = '1' WHERE name = 'schema_version'");
+            try (ResultSet rows = statement.executeQuery("SELECT COUNT(*) FROM users")) {
+                rows.next();
+                assertEquals(1, rows.getInt(1));
+            }
         }
     }
 
