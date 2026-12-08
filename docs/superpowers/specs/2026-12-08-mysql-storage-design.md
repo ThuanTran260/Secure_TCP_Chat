@@ -90,7 +90,7 @@ Column sizes: usernames follow `AccountRules` (2–20 chars) but stay at 64 beca
 ### Setup material
 
 - `scripts/mysql-setup.sql` (run once as root in Workbench): `CREATE DATABASE securechat CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci`; `CREATE USER 'chatapp'@'localhost' IDENTIFIED BY '<đổi mật khẩu>'`; `GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, INDEX, REFERENCES ON securechat.* TO 'chatapp'@'localhost'`. Optional second database `securechat_test` with the same grant for the MySQL tests.
-- `DbImportTool` (command-line, like `HashPasswordTool`): reads `config/users.properties` and a `data/` directory and writes into the configured database in one transaction; refuses when `users` is not empty. Reports counts per table. File bytes are copied into the MySQL data directory (see Consistency rules 5).
+- `DbImportTool` (command-line, like `HashPasswordTool`): reads `config/users.properties` and a `data/` directory and writes into the configured database in one transaction; refuses when `users` is not empty. Reports counts per table. File bytes are copied into the MySQL data directory (see Consistency rules 5). As built, it copies only what the JSON server shows (replayable history lines; files that have both metadata and content), prints how many items it skipped, and aborts on any read error other than an unparseable document.
 - README: a new section "Chạy với MySQL" with the steps (setup script in Workbench, password env var, run script, import, how to draw the ERD with Database → Reverse Engineer).
 
 ### Errors at run time
@@ -116,7 +116,7 @@ A DB failure during a request behaves like today's file write failure: the store
 7. **Schema guarded.** `server_meta.schema_version` must be `1` and every table must have exactly the expected columns, else start-up stops with `Cấu trúc cơ sở dữ liệu không khớp: …`.
 8. **No collation surprises.** All tables use `utf8mb4` with `utf8mb4_bin`; all comparisons that matter happen in Java, as today. `messages.payload` is `MEDIUMTEXT` holding the exact encoded line, so replay is byte-identical.
 9. **Hand edits.** Editing tables in Workbench while the server runs is unsupported (caches are loaded at start); README says so. Reading is always fine.
-10. **Import is all-or-nothing.** Only into an empty database and an empty target directory; any missing user reference aborts the whole import with the list of names.
+10. **Import is all-or-nothing.** Only into an empty database and an empty target directory; any missing user reference aborts the whole import with the list of names. The empty-database check runs before the target-directory check. `.store-id` is written to the target before the transaction; on failure the tool removes what it created only once it knows the commit did not land, and keeps it when that cannot be determined.
 
 Known residual risks: group operations write the group and its notice in two stores (two transactions), as today with two files; if MySQL restarts, the server's lock is lost until the server restarts.
 

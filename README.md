@@ -127,11 +127,22 @@ Trên màn hình đăng nhập của giao diện, chọn **Chưa có tài khoả
 
 ## 9. Kiểm thử
 
-Chạy toàn bộ **580 test** tự động (đếm từ `target/surefire-reports` sau `mvn -q test` trên nhánh `feat/zalo-social`; dùng `mvn -q clean test` để xóa báo cáo cũ trước khi đếm), gồm test hội thoại, media, client, 11 tiêu chí đầu-cuối, tính năng bạn bè/hồ sơ và nhóm:
+Chạy toàn bộ **750 test** tự động (đếm từ `target/surefire-reports` sau `mvn -q test` trên nhánh `feat/zalo-social`; dùng `mvn -q clean test` để xóa báo cáo cũ trước khi đếm), gồm test hội thoại, media, client, 11 tiêu chí đầu-cuối, tính năng bạn bè/hồ sơ, nhóm và lưu trữ MySQL. Không đặt biến môi trường MySQL thì **107 test MySQL được bỏ qua** (643 test chạy); đặt đủ ba biến bên dưới thì cả 750 test chạy, không bỏ qua test nào:
 
 ```powershell
 mvn -q test
 ```
+
+Test MySQL chỉ chạy khi có `CHAT_TEST_DB_URL`, `CHAT_TEST_DB_USER` và `CHAT_TEST_DB_PASSWORD`. Database trong URL phải có tên kết thúc bằng `_test`: test từ chối mọi tên khác, vì chúng **xóa và tạo lại các bảng** của database đó. `scripts/mysql-setup.sql` (mục 12) tạo sẵn `securechat_test`.
+
+```powershell
+$env:CHAT_TEST_DB_URL = "jdbc:mysql://localhost:3306/securechat_test"
+$env:CHAT_TEST_DB_USER = "chatapp"
+$env:CHAT_TEST_DB_PASSWORD = "<mật-khẩu-chatapp>"
+mvn -q clean test
+```
+
+Nếu gặp lỗi `Public Key Retrieval is not allowed`, xem cuối mục 12.
 
 Test chạy ở chế độ tắt tiếng: surefire đặt `-Dsecurechat.mute=true` (`pom.xml`), nên `VideoPlayer` không mở loa (`SourceDataLine`) và tính thời gian phát theo đồng hồ hệ thống; các kiểm tra phát/tạm dừng/tua giữ nguyên. Muốn chạy GUI không tiếng, thêm `-Dsecurechat.mute=true` vào lệnh `java`.
 
@@ -268,7 +279,7 @@ Phân công agent và các quyết định tích hợp nằm tại [`docs/agent-
 
 **Kiểm thử**
 
-- `mvn -q test` trên nhánh này: **580 test, 0 failure** (đếm từ `target/surefire-reports`), khớp với con số ở mục 9.
+- `mvn -q test` trên nhánh này: **750 test, 0 failure** (đếm từ `target/surefire-reports`), trong đó 107 test MySQL được bỏ qua khi không đặt biến `CHAT_TEST_DB_*` và không test nào bị bỏ qua khi đặt đủ; khớp với con số ở mục 9.
 - Test mới cho tính năng này: `ChatServerFriendTest`, `ChatServerProfileTest`, `ChatClientExtTest`, `ChatStateTest`, `AvatarImagesTest`.
 - Chưa kiểm tra bằng tay: các thao tác GUI của kết bạn, hủy kết bạn, đăng xuất, tìm kiếm và hồ sơ. Trạng thái nằm tại [`docs/acceptance-zalo.md`](docs/acceptance-zalo.md) (**Chờ kiểm tra thủ công**).
 

@@ -63,6 +63,8 @@ Chuẩn bị server theo README, mở ba GUI `an`, `binh`, `chi`; mỗi client p
 | Profile view (bạn / người lạ / mình) | Chuẩn bị: mở GUI của `binh`, `an` và `la`; `la` là tài khoản mới (**Chưa có tài khoản? Đăng ký**, GUI tự đăng nhập), chưa có bạn nào. Mở DM `binh`–`an`. Đóng mọi cửa sổ hồ sơ đang mở. 1) `binh` bấm tên `an` trong tiêu đề DM, xem **Thông tin cá nhân**, `Nhóm chung (N)` và mục **Hình ảnh**; bấm một ảnh để xem lớn. 2) `la`: **Thêm bạn**, gõ `@an`, bấm kết quả. 3) `an` bấm tên mình ở cột trái. | 1) Thấy đủ thông tin và ảnh, có **Nhắn tin** và **Hủy kết bạn**. 2) Chỉ thấy tên, ảnh, ảnh bìa, **Kết bạn**, dòng `Kết bạn để xem thông tin và hình ảnh` và `Nhóm chung (0)`; không có mục **Hình ảnh**, nhưng ảnh bìa vẫn hiện. 3) Chỉ có **Chỉnh sửa** và **Đăng ảnh**; không có `Nhóm chung` và không có nút quan hệ. | PASS (`ChatServerProfileTest.unfriendHidesDetails`, `ChatServerAlbumTest.strangerCannotListOrDownloadAlbum`, `ProfileWindowTest.albumPhotosShowByDayWithCaptionAndOpenLarge`, `ProfileWindowTest.entryPointsOpenTheProfile`) | Chờ kiểm tra thủ công |
 | Profile unfriend | Sau hàng Profile view, `binh` và `an` vẫn là bạn; `binh` bấm tiêu đề DM với `an` để mở hồ sơ, rồi bấm **Hủy kết bạn** trong cửa sổ hồ sơ và xác nhận. Sau đó kết bạn lại từ cửa sổ hồ sơ (`binh` bấm **Kết bạn**, `an` bấm **Đồng ý**). | Cửa sổ hồ sơ chuyển sang chế độ người lạ ngay: không còn **Nhắn tin**, không còn **Thông tin cá nhân** và **Hình ảnh**, hiện `Kết bạn để xem thông tin và hình ảnh`. DM đang mở của `binh` về `Chọn một cuộc trò chuyện để bắt đầu`, không có lỗi. DM biến mất ở cả hai bên, như hàng Unfriend ở trên. | PASS (`ProfileWindowTest.friendProfileTurnsIntoTheStrangerViewAfterUnfriend`, `ChatServerFriendTest.dmAfterUnfriendRejected`) | Chờ kiểm tra thủ công |
 | No TLS text | Mở GUI, xem màn hình đăng nhập, màn hình chính, hộp **Thông tin nhóm**, **Thêm bạn**, **Thông tin tài khoản** và **Chỉnh sửa**; tìm chữ `TLS` trên giao diện. | Không có chữ `TLS` trên giao diện. README vẫn mô tả kết nối TLS (mục 1–8). | Không có test tự động; chuỗi giao diện kiểm bằng tay | Chờ kiểm tra thủ công |
+| MySQL storage | Chạy `run-server-mysql.bat`, mở hai GUI (`an`, `binh`); `an` gửi một tin riêng, một tin vào nhóm và một ảnh. Trong Workbench, trên database `securechat`, chạy `SELECT * FROM messages ORDER BY id DESC LIMIT 5`. Khởi động lại server, đăng nhập lại và mở các hội thoại đó. Chi tiết ở mục **Lưu trữ MySQL** bên dưới | Hai bên nhận đủ tin và ảnh; câu truy vấn thấy các tin vừa gửi; sau khi khởi động lại server lịch sử vẫn còn | PASS (`MySqlUserStoreTest`, `MySqlFriendStoreTest`, `MySqlGroupStoreTest`, `MySqlProfileStoreTest`, `MySqlHistoryStoreTest`, `MySqlFileStoreTest`, `DatabaseTest`, `StorageTest`, `MySqlServerTest`, `ServerMainImportTest`) | Chờ kiểm tra thủ công |
+| MySQL import | Khi database `securechat` còn trống (chưa chạy server MySQL lần nào) và `data-mysql/` chưa có hoặc trống: tắt server JSON, chạy `DbImportTool` theo README mục 12, rồi chạy `run-server-mysql.bat` và đăng nhập lại | Công cụ in số lượng đã nhập theo từng loại; tài khoản, bạn bè, hồ sơ, nhóm, lịch sử và file cũ hiện lại như ở chế độ JSON; `data/` không đổi | PASS (`DbImportToolTest`) | Chờ kiểm tra thủ công |
 
 Lưu ý nhánh `feat/zalo-social`: khác `main`, chat riêng (P2P, DM, kể cả gửi file vào DM) yêu cầu hai người là bạn bè. Các hàng P2P, History, File và phần kiểm tra thủ công bên dưới cần hai người là bạn; `an`, `binh`, `chi` đã là bạn của nhau từ lần khởi động đầu tiên với một thư mục dữ liệu (`ServerMain`, đánh dấu bằng `data/friends-seeded`); sau khi hủy kết bạn với tài khoản mẫu, họ vẫn không là bạn sau khi khởi động lại server. Tài khoản mới phải làm hàng Friend trước. GUI không còn Phòng chung; trạng thái online không đổi. Hồ sơ (tên hiển thị, ảnh) hiển thị cho mọi người đăng nhập, không chỉ bạn bè. Nên thử thêm bằng tay hai tình huống: đăng ký tài khoản mới rồi đặt ảnh đại diện ngay trong cùng phiên; đổi tên hiển thị rồi xem tên đó trong nhóm hoặc kết quả tìm kiếm từ một tài khoản chưa là bạn.
 
@@ -85,6 +87,32 @@ Chuẩn bị: chạy `run-server.bat`, mở hai GUI bằng `run-gui.bat` (`an` g
    4. Bấm **Lưu về máy** và chọn một tên tệp mới: có hộp báo **Không thể hoàn tất thao tác**, trạng thái hiện **Không lưu được tệp này**, và không có tệp nào được tạo tại nơi đã chọn.
    5. Bỏ đuôi `.off`, rồi bấm **Thử tải lại**: không mở hộp thoại lưu, bong bóng tải lại và hiện nút ▶.
 8. `an` gửi một tệp có tên tiếng Việt có dấu bằng **Đính kèm → File**; `binh` bấm **Lưu về máy**: tên gợi ý giữ đúng dấu, đổi sang tên khác rồi lưu thì trạng thái hiện **Đã lưu:** kèm đúng tên đã chọn. Windows không cho tạo tên chứa ký tự như `:` hoặc `?`, nên việc làm sạch ký tự không hợp lệ được kiểm bằng test tự động `suggestedNameSanitises`, không kiểm bằng tay. — **Chờ kiểm tra thủ công**
+
+Ghi kết quả vào cuối từng bước và vào cột GUI của hàng tương ứng. Nếu thao tác lỗi, ghi nguyên văn thông báo lỗi và không đổi thành PASS.
+
+## Lưu trữ MySQL
+
+Ngày kiểm tra tự động: **08/12/2026**. Môi trường: Windows x64, JDK 24.0.2, Maven 3.9.12. Test MySQL chạy trên database `securechat_test` của MySQL cục bộ; database `securechat` không được dùng.
+
+| Lệnh / phạm vi | Kết quả |
+| --- | --- |
+| `mvn -q clean test`, không đặt `CHAT_TEST_DB_*` | **750 test, 0 failure, 0 error, 107 skipped** (toàn bộ test MySQL), 643 test chạy |
+| `mvn -q clean test`, có `CHAT_TEST_DB_*` | **750 test, 0 failure, 0 error, 0 skipped** |
+| Sáu lớp `MySql*StoreTest` (kế thừa các lớp `*Contract` dùng chung với chế độ JSON) | 50/50 PASS |
+| `DatabaseTest`, `StorageTest`, `MySqlServerTest`, `ServerMainImportTest` | 11 + 14 + 2 + 4 test PASS |
+| `DbImportToolTest` | 26/26 PASS |
+| `mvn -q -DskipTests package` | PASS; `target/secure-tcp-chat.jar` có đủ `com/mysql/cj/jdbc/Driver.class`, `com/zaxxer/hikari/HikariDataSource.class` và `securechat/schema.sql` (đếm được 3) |
+
+### Kiểm tra thủ công trên MySQL
+
+Trạng thái: **Chờ kiểm tra thủ công**. Chưa ai chạy hai GUI với `run-server-mysql.bat` trên database `securechat` thật, nên không bước nào được ghi PASS.
+
+Chuẩn bị: làm bước tạo database ở README mục 12, chạy `mvn package -DskipTests` (script chỉ build khi chưa có jar). Muốn kiểm cả hàng **MySQL import** thì chạy `DbImportTool` **trước** lần chạy server MySQL đầu tiên.
+
+1. Chạy `run-server-mysql.bat`, mở hai GUI bằng `run-gui.bat` (`an` và `binh`). — **Chờ kiểm tra thủ công**
+2. `an` gửi `binh` một tin riêng (DM), gửi một tin vào một nhóm có `binh`, và gửi một ảnh; `binh` nhận đủ. — **Chờ kiểm tra thủ công**
+3. Trong Workbench, chọn database `securechat`, chạy `SELECT * FROM messages ORDER BY id DESC LIMIT 5`: thấy các tin vừa gửi. — **Chờ kiểm tra thủ công**
+4. Dừng server (Ctrl+C), chạy lại `run-server-mysql.bat`, đăng nhập lại: lịch sử DM, nhóm và ảnh vẫn còn. — **Chờ kiểm tra thủ công**
 
 Ghi kết quả vào cuối từng bước và vào cột GUI của hàng tương ứng. Nếu thao tác lỗi, ghi nguyên văn thông báo lỗi và không đổi thành PASS.
 
