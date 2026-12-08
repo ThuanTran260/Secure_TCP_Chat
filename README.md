@@ -130,6 +130,8 @@ Chạy toàn bộ **580 test** tự động (đếm từ `target/surefire-report
 mvn -q test
 ```
 
+Test chạy ở chế độ tắt tiếng: surefire đặt `-Dsecurechat.mute=true` (`pom.xml`), nên `VideoPlayer` không mở loa (`SourceDataLine`) và tính thời gian phát theo đồng hồ hệ thống; các kiểm tra phát/tạm dừng/tua giữ nguyên. Muốn chạy GUI không tiếng, thêm `-Dsecurechat.mute=true` vào lệnh `java`.
+
 ### Bảng TC01–TC06 (slide 35) ↔ test tự động
 
 | TC | Kịch bản | Kỳ vọng | Test tự động |

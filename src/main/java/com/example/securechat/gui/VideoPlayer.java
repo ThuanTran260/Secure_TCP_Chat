@@ -35,6 +35,8 @@ public final class VideoPlayer {
     private static final int MAX_QUEUED_FRAMES = 30;
     /** Audio clock considered stalled (line starved or drained) after this long without movement. */
     private static final long STALL_NANOS = 60_000_000L;
+    /** System property; when "true" no audio line is opened and playback runs on the wall clock (tests set it). */
+    static final String MUTE_PROPERTY = "securechat.mute";
 
     /** Loads the FFmpeg natives in the background so the first bubble does not stall. Only the first call loads. */
     public static void preload() {
@@ -74,7 +76,7 @@ public final class VideoPlayer {
     private final ArrayDeque<Frame> queued = new ArrayDeque<>();
     private FFmpegFrameGrabber grabber; // null while idle: an open decoder costs threads and tens of megabytes
     private volatile boolean decoderOpen;
-    private SourceDataLine line;
+    private volatile SourceDataLine line; // volatile only so usesAudioClock() can be read off the decode thread
     private boolean lineFailed, eof;
     private byte[] pendingAudio; private int pendingAudioOffset;
     private long audioBase, wallBase, wallStartNanos, clockMicros, lastAudio = Long.MIN_VALUE, lastAudioNanos;
@@ -185,6 +187,9 @@ public final class VideoPlayer {
 
     /** True while a grabber is held for playback. */
     boolean decoderOpen() { return decoderOpen; }
+
+    /** True while an audio line drives the playback clock; false when muted, line-less or without sound. */
+    boolean usesAudioClock() { return line != null; }
 
     public void dispose() {
         if (disposed) return;
@@ -321,6 +326,7 @@ public final class VideoPlayer {
     }
 
     private void openLine() {
+        if (Boolean.getBoolean(MUTE_PROPERTY)) { lineFailed = true; return; } // muted: same path as a missing device
         try {
             AudioFormat format = new AudioFormat(sampleRate, 16, channels, true, false);
             SourceDataLine opened = AudioSystem.getSourceDataLine(format);
