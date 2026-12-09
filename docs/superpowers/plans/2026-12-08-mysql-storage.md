@@ -26,7 +26,7 @@
 
 1. **Two servers (or the server and `DbImportTool`) on one database** → the second refuses to start with `Đã có một server khác đang dùng cơ sở dữ liệu này`; caches can never diverge. Test: Task 1 `secondOpenIsRefused`.
 2. **MySQL database pointed at the wrong data directory** (copied DB, new laptop, `--data` typo) → refuse with `Thư mục dữ liệu không khớp với cơ sở dữ liệu: <dir>` instead of serving rows whose bytes are missing. Tests: Task 8 `mismatchedDataDirRefused`, `nonEmptyUnboundDirRefused`.
-3. **Commit reached MySQL but the driver reported failure** (network blip) → after any failed write the store reloads from the database, so memory equals the DB. Tests: Task 3 `ambiguousCommitLeavesCacheEqualToDatabase` (and the same in Tasks 2, 4, 5).
+3. **Commit reached MySQL but the driver reported failure** (network blip) → after any failed write the store reloads from the database with a locking read, so memory equals the DB; if the database holds the intended state the store logs a warning and reports success, otherwise it reports the failure. Tests: Task 3 `ambiguousCommitLeavesCacheEqualToDatabase` (and the same in Tasks 2, 4, 5).
 4. **Table changed by hand in Workbench** (column dropped/renamed, schema version bumped) → refuse to start with `Cấu trúc cơ sở dữ liệu không khớp: <detail>`. Test: Task 1 `droppedColumnRefused`.
 5. **Crash between moving a `.bin` into place and inserting its row, or between deleting the row and the `.bin`** → orphan `.bin` files are moved to `files/orphaned/` at start, not removed; a row whose `.bin` is gone is hidden and counted in a warning, never auto-deleted. Test: Task 7 `orphanBinSweptAtStart`, `rowWithoutBinHidden`.
 
@@ -120,8 +120,10 @@ Failure rule (Review Focus 3), identical in every cached store:
 mutate memory → data.write(delta, after)
 on IOException e:
     restore the previous in-memory state
-    try { replace memory with data.load() } catch (IOException reloadFailure) { e.addSuppressed(reloadFailure) }
-    throw e
+    try { replace memory with data.load() }   // a locking read: waits for a commit still in flight
+    catch (IOException reloadFailure) { e.addSuppressed(reloadFailure); log it; throw e }
+    if memory now equals the intended state: log a warning, return normally
+    log e; throw e
 ```
 
 Each store keeps its `Path` constructor (builds the JSON implementation) and gains a package-private constructor taking its data interface. Contract tests: an abstract `<Store>Contract` class with `abstract <Store> open()` (returns a store over the current backend; calling it again simulates a restart) and `abstract void addUsers(String... names)` (no-op for JSON, `MySqlTestDb.insertUsers` for MySQL). `Json<Store>Test` and `MySql<Store>Test` extend it. The MySQL subclass also adds the ambiguous-commit test using a test-only decorator that forwards `write` to the real MySQL data object and then throws `IOException("simulated lost ack")`.

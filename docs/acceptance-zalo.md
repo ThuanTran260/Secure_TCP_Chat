@@ -96,10 +96,10 @@ Ngày kiểm tra tự động: **09/12/2026**. Môi trường: Windows x64, JDK 
 
 | Lệnh / phạm vi | Kết quả |
 | --- | --- |
-| `mvn -q clean test`, không đặt `CHAT_TEST_DB_*` | **804 test, 0 failure, 0 error, 133 skipped** (toàn bộ test MySQL), 671 test chạy |
-| `mvn -q clean test`, có `CHAT_TEST_DB_*` | **804 test, 0 failure, 0 error, 0 skipped** |
-| Sáu lớp `MySql*StoreTest` (kế thừa các lớp `*Contract` dùng chung với chế độ JSON) | 66/66 PASS |
-| `DatabaseTest`, `StorageTest`, `MySqlServerTest`, `ServerMainImportTest` | 13 + 15 + 2 + 8 test PASS |
+| `mvn -q clean test`, không đặt `CHAT_TEST_DB_*` | **813 test, 0 failure, 0 error, 139 skipped** (toàn bộ test MySQL), 674 test chạy |
+| `mvn -q clean test`, có `CHAT_TEST_DB_*` | **813 test, 0 failure, 0 error, 0 skipped** |
+| Sáu lớp `MySql*StoreTest` (kế thừa các lớp `*Contract` dùng chung với chế độ JSON) | 71/71 PASS |
+| `DatabaseTest`, `StorageTest`, `MySqlServerTest`, `ServerMainImportTest` | 13 + 16 + 3 + 8 test PASS |
 | `DbImportToolTest` | 28/28 PASS |
 | `mvn -q -DskipTests package` | PASS; `target/secure-tcp-chat.jar` có đủ `com/mysql/cj/jdbc/Driver.class`, `com/zaxxer/hikari/HikariDataSource.class` và `securechat/schema.sql` (đếm được 3) |
 

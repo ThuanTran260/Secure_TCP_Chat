@@ -65,7 +65,7 @@ For each store, a package-private interface describing only what it persists, a 
 
 ### Schema (database `securechat`, `utf8mb4`, InnoDB)
 
-Key columns (usernames, ids) use collation `utf8mb4_bin` so ids never collide by case or accent; text columns use `utf8mb4_0900_ai_ci`. Created by the server at start with `CREATE TABLE IF NOT EXISTS` from a bundled `schema.sql`.
+Key columns (usernames, ids) use collation `utf8mb4_bin` so ids never collide by case or accent; text columns use `utf8mb4_bin` (rule 8). Created by the server at start with `CREATE TABLE IF NOT EXISTS` from a bundled `schema.sql`.
 
 - `users(username VARCHAR(64) PK, password_hash VARCHAR(255) NOT NULL, created_at TIMESTAMP)`
 - `profiles(username PK → users, display_name VARCHAR(64), avatar_file_id CHAR(36) NULL, cover_file_id CHAR(36) NULL, birth_date DATE NULL, gender VARCHAR(10) NULL, bio VARCHAR(400) NULL)`
@@ -95,7 +95,7 @@ Column sizes: usernames follow `AccountRules` (2–20 chars) but stay at 64 beca
 
 ### Errors at run time
 
-A DB failure during a request behaves like today's file write failure: the store throws `IOException`, memory is rolled back, the client gets the existing error reply, and the server logs the exception type and message (never SQL parameters such as password hashes).
+A DB failure during a request behaves like today's file write failure: the store throws `IOException`, memory is rolled back (a write that did land is reported as success, see Consistency rules 3), the client gets the existing error reply, and the server logs the exception type and message (never SQL parameters such as password hashes).
 
 ### Testing
 
@@ -109,7 +109,7 @@ A DB failure during a request behaves like today's file write failure: the store
 
 1. **One backend per process.** A `Storage` object builds all six stores from the same backend; a MySQL `FriendStore` can never sit next to a JSON `UserStore`.
 2. **One writer per database.** The server holds `GET_LOCK('<db>.securechat-server')` on a dedicated connection for its lifetime; a second server or `DbImportTool` on the same database refuses to start. One `Storage` per `Database` object.
-3. **Memory follows the database after a failed write.** Every cached store restores its previous state and then reloads from the backend; if the reload also fails, the previous state stays. This covers a commit that reached MySQL but whose acknowledgement was lost.
+3. **Memory follows the database after a failed write.** Every cached store restores its previous state and then reloads from the backend with a locking read, which waits for a commit still in flight. If the reloaded state equals the intended one, the store logs a warning and reports success; otherwise it reports the failure. If the reload itself fails, the previous state stays and the failure is reported. This covers a commit that reached MySQL but whose acknowledgement was lost.
 4. **Every mutation is one transaction** (e.g. group row + all member rows).
 5. **Data directory bound to the database.** `server_meta.files_store_id` must equal `<data>/files/.store-id`; otherwise the server refuses to start. MySQL mode uses its own data directory (default `data-mysql`), JSON mode refuses a directory bound to MySQL, so the two modes never share files. The import copies file bytes from `data/files` to `data-mysql/files`.
 6. **Files: rows before bytes on delete, bytes before rows on create.** Orphan `.bin` files (no row) are moved at start into `files/orphaned/` (never deleted, so restoring an older database backup cannot destroy newer bytes); rows whose `.bin` is missing are hidden and reported in the log, never deleted automatically. A bound database re-creates a missing `.store-id` only while it has no file rows. Backups of the database and of the MySQL data directory are taken and restored together (README).
