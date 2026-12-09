@@ -57,6 +57,7 @@ Một máy chạy server, các máy khác chỉ cần Java để mở giao diệ
 
 Cần MySQL Server 8 trở lên. Tài khoản, bạn bè, hồ sơ, nhóm, lịch sử và metadata file được lưu trong database; nội dung file đính kèm vẫn nằm trên đĩa, trong `data-mysql/files/`.
 
+0. **Cài MySQL Server và MySQL Workbench** trên máy chạy server chat. Hướng dẫn từng bước và cách kiểm tra MySQL đang chạy: [`docs/mysql.md`](docs/mysql.md#cài-mysql-server-làm-một-lần).
 1. **Tạo database (một lần):** mở `scripts/mysql-setup.sql` trong MySQL Workbench bằng `root`, đổi `DOI_MAT_KHAU_NAY` thành mật khẩu của bạn **trước khi** chạy. Script tạo `securechat`, `securechat_test` và user `chatapp`.
 2. **(Tùy chọn) Chuyển dữ liệu JSON cũ** bằng `DbImportTool`, **trước** lần chạy server MySQL đầu tiên. Xem [`docs/mysql.md`](docs/mysql.md).
 3. **Bấm đúp `run-server-mysql.bat`**, nhập mật khẩu keystore rồi mật khẩu `chatapp`. Client kết nối như bình thường (mục 1 hoặc 2).

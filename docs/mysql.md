@@ -4,6 +4,37 @@ Các bước rút gọn nằm ở [`README.md`](../README.md#4-chạy-với-mysq
 
 Mặc định server lưu dữ liệu bằng file JSON. Chế độ MySQL (tùy chọn, cần MySQL Server 8 trở lên) lưu tài khoản, bạn bè, hồ sơ, nhóm, lịch sử và metadata file trong database; nội dung file đính kèm vẫn nằm trên đĩa, trong `data-mysql/files/`.
 
+## Cài MySQL Server (làm một lần)
+
+MySQL chỉ cần cài trên **máy chạy server chat**; máy client không cần. User `chatapp` do script tạo chỉ đăng nhập được từ `localhost`, nên MySQL và server chat phải nằm trên cùng một máy.
+
+1. **Tải và cài MySQL Community Server 8 trở lên** (bản MSI cho Windows) tại https://dev.mysql.com/downloads/mysql/. Khi trình cài hỏi cấu hình:
+   - giữ cổng **3306**;
+   - đặt mật khẩu cho **root** và ghi nhớ mật khẩu này;
+   - chọn chạy MySQL như **Windows Service**, tự khởi động cùng Windows.
+2. **Tải và cài MySQL Workbench** tại https://dev.mysql.com/downloads/workbench/.
+3. **Kiểm tra MySQL đang chạy** (PowerShell):
+   ```powershell
+   Get-Service MySQL*                       # Status phải là Running
+   Test-NetConnection localhost -Port 3306  # TcpTestSucceeded : True
+   ```
+   Nếu dịch vụ đang dừng: `Start-Service <tên dịch vụ ở trên>` (cần quyền Administrator).
+4. **Mở Workbench**, bấm vào kết nối **Local instance** (`root@localhost:3306`) và nhập mật khẩu root.
+
+## Tạo database và chạy server
+
+1. Trong Workbench: **File → Open SQL Script…**, chọn `scripts/mysql-setup.sql`. Đổi `DOI_MAT_KHAU_NAY` thành mật khẩu cho user `chatapp`, rồi bấm biểu tượng tia sét để chạy cả script.
+2. Kiểm tra lại bằng `SHOW DATABASES;`: kết quả phải có `securechat` và `securechat_test`.
+3. Bấm đúp `run-server-mysql.bat`, nhập mật khẩu keystore rồi mật khẩu `chatapp`. Ở lần chạy đầu, server tự tạo bảng và nạp tài khoản mẫu.
+4. Kiểm tra trong Workbench bằng `USE securechat; SELECT username FROM users;`: kết quả phải có `an`, `binh`, `chi`.
+5. Mở client như bình thường (`run-gui.bat` hoặc `connect.bat`).
+
+Các lỗi hay gặp:
+- `Access denied for user 'chatapp'@'localhost'`: mật khẩu `chatapp` sai. Đổi lại bằng root theo hướng dẫn trong [`mysql-lenh-co-ban.txt`](mysql-lenh-co-ban.txt).
+- `Public Key Retrieval is not allowed`: xem cuối file này.
+
+## Chi tiết từng bước
+
 1. **Tạo database (một lần).** Mở `scripts/mysql-setup.sql` trong MySQL Workbench bằng tài khoản `root`, đổi `DOI_MAT_KHAU_NAY` thành mật khẩu của bạn **trước khi** chạy. Script tạo `securechat`, `securechat_test` (chỉ dùng cho test) và user `chatapp`. Không commit mật khẩu.
 2. **Chuyển dữ liệu JSON cũ (tùy chọn)** bằng `DbImportTool`. Phải làm **trước lần chạy server MySQL đầu tiên**: công cụ chỉ nhập vào database trống và thư mục đích trống, còn server tự nạp tài khoản khi khởi động. Tắt server JSON, chạy `mvn package -DskipTests`, rồi trong PowerShell:
    ```powershell

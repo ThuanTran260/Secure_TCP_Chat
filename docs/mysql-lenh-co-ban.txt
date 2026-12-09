@@ -1,7 +1,7 @@
 LỆNH CƠ BẢN KHI CHẠY VÀ DEMO CHẾ ĐỘ MYSQL
 ==========================================
 
-Chi tiết đầy đủ: README.md mục 12 "Chạy với MySQL".
+Chi tiết đầy đủ: docs/mysql.md (cài MySQL Server, tạo database, sao lưu).
 Câu SQL chạy trong MySQL Workbench: bôi đen câu cần chạy rồi bấm biểu tượng tia sét (Execute).
 
 
