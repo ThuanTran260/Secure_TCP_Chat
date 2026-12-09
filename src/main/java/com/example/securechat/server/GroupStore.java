@@ -144,6 +144,7 @@ public final class GroupStore {
                 ChatServer.LOG.warning("Group reload failed, cached groups may be out of date: "
                         + reloadFailure.getClass().getSimpleName() + ": " + reloadFailure.getMessage());
             }
+            ChatServer.LOG.warning("Group write failed: " + e.getClass().getSimpleName() + ": " + e.getMessage());
             throw e;
         }
     }

@@ -131,9 +131,16 @@ abstract class GroupStoreContract {
         GroupStore.Group left = setup.removeMember(created.id(), "an").orElseThrow();
         IOException writeFailure = new IOException("simulated write failure");
         GroupStore store = new GroupStore(refusingWrites(data(), writeFailure));
+        LogCapture logs = LogCapture.attach(ChatServer.LOG);
+        try {
+            assertSame(writeFailure,
+                    assertThrows(IOException.class, () -> store.removeMember(created.id(), "binh")));
 
-        assertSame(writeFailure,
-                assertThrows(IOException.class, () -> store.removeMember(created.id(), "binh")));
+            assertTrue(logs.contains("Group write failed: IOException: simulated write failure"),
+                    logs.messages().toString());
+        } finally {
+            logs.detach();
+        }
 
         assertEquals(Optional.of(left), store.find(created.id()));
         assertEquals(Optional.of(left), open().find(created.id()));
@@ -208,7 +215,9 @@ abstract class GroupStoreContract {
             assertSame(writeFailure, thrown);
             assertEquals(1, thrown.getSuppressed().length);
             assertEquals("simulated reload failure", thrown.getSuppressed()[0].getMessage());
-            assertEquals(1, logs.messages().size(), logs.messages().toString());
+            assertEquals(2, logs.messages().size(), logs.messages().toString());
+            assertTrue(logs.contains("Group write failed: IOException: simulated write failure"),
+                    logs.messages().toString());
             assertTrue(logs.contains("Group reload failed"), logs.messages().toString());
             assertTrue(logs.contains("IOException: simulated reload failure"), logs.messages().toString());
         } finally {

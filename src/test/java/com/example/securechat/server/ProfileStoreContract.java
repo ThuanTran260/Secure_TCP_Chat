@@ -132,8 +132,17 @@ abstract class ProfileStoreContract {
         });
 
         // A change to a stored profile, and a first one.
-        assertSame(writeFailure, assertThrows(IOException.class, () -> store.update("an", "Mới", null)));
-        assertSame(writeFailure, assertThrows(IOException.class, () -> store.update("binh", "Bình", null)));
+        LogCapture logs = LogCapture.attach(ChatServer.LOG);
+        try {
+            assertSame(writeFailure, assertThrows(IOException.class, () -> store.update("an", "Mới", null)));
+            assertSame(writeFailure, assertThrows(IOException.class, () -> store.update("binh", "Bình", null)));
+
+            assertEquals(2, logs.messages().stream()
+                    .filter(m -> m.equals("Profile write failed: IOException: simulated write failure")).count(),
+                    logs.messages().toString());
+        } finally {
+            logs.detach();
+        }
 
         assertEquals(created, store.get("an"));
         assertEquals(List.of(created), store.customProfiles());
@@ -170,7 +179,9 @@ abstract class ProfileStoreContract {
             assertSame(writeFailure, thrown);
             assertEquals(1, thrown.getSuppressed().length);
             assertEquals("simulated reload failure", thrown.getSuppressed()[0].getMessage());
-            assertEquals(1, logs.messages().size(), logs.messages().toString());
+            assertEquals(2, logs.messages().size(), logs.messages().toString());
+            assertTrue(logs.contains("Profile write failed: IOException: simulated write failure"),
+                    logs.messages().toString());
             assertTrue(logs.contains("Profile reload failed"), logs.messages().toString());
             assertTrue(logs.contains("IOException: simulated reload failure"), logs.messages().toString());
         } finally {

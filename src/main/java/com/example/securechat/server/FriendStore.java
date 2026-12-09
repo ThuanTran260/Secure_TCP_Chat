@@ -171,6 +171,7 @@ public final class FriendStore {
                 ChatServer.LOG.warning("Friend reload failed, cached friendships may be out of date: "
                         + reloadFailure.getClass().getSimpleName() + ": " + reloadFailure.getMessage());
             }
+            ChatServer.LOG.warning("Friend write failed: " + e.getClass().getSimpleName() + ": " + e.getMessage());
             throw e;
         }
     }

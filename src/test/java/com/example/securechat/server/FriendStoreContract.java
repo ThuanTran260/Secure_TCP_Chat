@@ -144,12 +144,46 @@ abstract class FriendStoreContract {
         open().makeFriends("an", "chi");
         IOException writeFailure = new IOException("simulated write failure");
         FriendStore store = new FriendStore(refusingWrites(data(), writeFailure));
+        LogCapture logs = LogCapture.attach(ChatServer.LOG);
+        try {
+            assertSame(writeFailure, assertThrows(IOException.class, () -> store.request("an", "binh")));
+            assertSame(writeFailure, assertThrows(IOException.class, () -> store.unfriend("an", "chi")));
 
-        assertSame(writeFailure, assertThrows(IOException.class, () -> store.request("an", "binh")));
-        assertSame(writeFailure, assertThrows(IOException.class, () -> store.unfriend("an", "chi")));
+            // The operator sees why the change failed, not only that the connection dropped.
+            assertEquals(2, logs.messages().stream()
+                    .filter(m -> m.equals("Friend write failed: IOException: simulated write failure")).count(),
+                    logs.messages().toString());
+        } finally {
+            logs.detach();
+        }
 
         assertEquals(Map.of("chi", FRIENDS), store.relationsOf("an"));
         assertEquals(Map.of("chi", FRIENDS), open().relationsOf("an"));
+    }
+
+    @Test
+    void failedWriteThatStoredSomethingElseIsReported() throws IOException {
+        addUsers("an", "binh", "chi");
+        IOException writeFailure = new IOException("simulated write failure");
+        FriendData real = data();
+        FriendStore store = new FriendStore(new FriendData() {
+            @Override
+            public FriendStore.Snapshot load() throws IOException {
+                return real.load();
+            }
+
+            @Override
+            public void write(FriendDelta delta, FriendStore.Snapshot after) throws IOException {
+                FriendStore.Request other = new FriendStore.Request("an", "chi");
+                real.write(new FriendDelta(List.of(), List.of(), List.of(other), List.of()),
+                        new FriendStore.Snapshot(List.of(), List.of(other)));
+                throw writeFailure;
+            }
+        });
+
+        assertSame(writeFailure, assertThrows(IOException.class, () -> store.request("an", "binh")));
+
+        assertEquals(Map.of("chi", OUTGOING), store.relationsOf("an"));
     }
 
     @Test
@@ -165,7 +199,9 @@ abstract class FriendStoreContract {
             assertSame(writeFailure, thrown);
             assertEquals(1, thrown.getSuppressed().length);
             assertEquals("simulated reload failure", thrown.getSuppressed()[0].getMessage());
-            assertEquals(1, logs.messages().size(), logs.messages().toString());
+            assertEquals(2, logs.messages().size(), logs.messages().toString());
+            assertTrue(logs.contains("Friend write failed: IOException: simulated write failure"),
+                    logs.messages().toString());
             assertTrue(logs.contains("Friend reload failed"), logs.messages().toString());
             assertTrue(logs.contains("IOException: simulated reload failure"), logs.messages().toString());
         } finally {

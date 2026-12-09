@@ -165,6 +165,7 @@ public final class ProfileStore {
                 ChatServer.LOG.warning("Profile reload failed, cached profiles may be out of date: "
                         + reloadFailure.getClass().getSimpleName() + ": " + reloadFailure.getMessage());
             }
+            ChatServer.LOG.warning("Profile write failed: " + e.getClass().getSimpleName() + ": " + e.getMessage());
             throw e;
         }
     }
