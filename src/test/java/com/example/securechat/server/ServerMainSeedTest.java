@@ -33,7 +33,7 @@ class ServerMainSeedTest extends ServerFeatureTestSupport {
         assertTrue(server.friends().areFriends("an", "chi"));
     }
 
-    @Test void seedWaitsUntilASampleAccountExists(@TempDir Path emptyDir) throws Exception {
+    @Test void seedWaitsUntilThereIsAnAccount(@TempDir Path emptyDir) throws Exception {
         try (Storage storage = Storage.json(UserStore.of(Map.of()), emptyDir)) {
             ChatServer noAccounts = new ChatServer(serverCtx, storage, 0, new ServerOptions(
                     Duration.ofSeconds(5), 16, LoginThrottle.defaults(), emptyDir));
@@ -51,6 +51,19 @@ class ServerMainSeedTest extends ServerFeatureTestSupport {
 
             assertTrue(storage.seeded("friends-seeded"));
             assertTrue(storage.friends().areFriends("an", "binh"));
+        }
+    }
+
+    /** Other accounts exist, so the step is done even though nobody can be made a friend. */
+    @Test void seedIsDoneOnceThereAreAccountsEvenWithoutTheSampleOnes(@TempDir Path otherDir) throws Exception {
+        try (Storage storage = Storage.json(UserStore.of(Map.of("dung", "not-a-hash")), otherDir)) {
+            ChatServer other = new ChatServer(serverCtx, storage, 0, new ServerOptions(
+                    Duration.ofSeconds(5), 16, LoginThrottle.defaults(), otherDir));
+
+            assertTrue(ServerMain.seedFriendsOnce(other, storage, SAMPLE));
+
+            assertTrue(storage.seeded("friends-seeded"));
+            assertFalse(ServerMain.seedFriendsOnce(other, storage, SAMPLE));
         }
     }
 

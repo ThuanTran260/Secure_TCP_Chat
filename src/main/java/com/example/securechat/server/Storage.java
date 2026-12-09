@@ -133,7 +133,8 @@ public final class Storage implements AutoCloseable {
 
     /** Whether the one-time setup step {@code key} has already run on this storage. */
     boolean seeded(String key) throws IOException {
-        if (db == null) return Files.exists(dataDir.resolve(key));
+        // A marker that cannot be examined must not pass for a missing one: seeding again undoes removals.
+        if (db == null) return JsonFiles.present(dataDir.resolve(key));
         return meta(db, key) != null;
     }
 
@@ -196,7 +197,7 @@ public final class Storage implements AutoCloseable {
                 return null;
             });
             writeStoreId(filesDir, id);
-        } else if (dbId != null && fileId == null && !holdsContent(filesDir)
+        } else if (dbId != null && fileId == null && !holdsContent(filesDir) && !holdsJsonData(dataDir)
                 && new MySqlFileIndex(db).ids().isEmpty()) {
             writeStoreId(filesDir, dbId);
         } else if (dbId == null || !dbId.equals(fileId)) {

@@ -62,6 +62,24 @@ class JsonStorageTest {
         assertEquals(id, Files.readString(storeId));
     }
 
+    /** A marker that cannot be examined must not pass for "not seeded": seeding again would undo removals. */
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    void seedMarkerThatCannotBeExaminedStopsTheSeeding() throws Exception {
+        try (Storage storage = Storage.json(TestUsers.store(), dir)) {
+            Path marker = Files.createFile(dir.resolve("friends-seeded"));
+
+            try (AutoCloseable attributes = deny(marker, AclEntryPermission.READ_ATTRIBUTES);
+                    AutoCloseable listing = deny(dir, AclEntryPermission.LIST_DIRECTORY)) {
+                assertFalse(Files.exists(marker));
+                assertFalse(Files.notExists(marker));
+
+                assertThrows(IOException.class, () -> storage.seeded("friends-seeded"));
+            }
+            assertTrue(storage.seeded("friends-seeded"));
+        }
+    }
+
     /** Denies the current user one permission on {@code path} until closed. */
     static AutoCloseable deny(Path path, AclEntryPermission permission) throws IOException {
         AclFileAttributeView view = Files.getFileAttributeView(path, AclFileAttributeView.class);

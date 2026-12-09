@@ -117,6 +117,21 @@ class StorageTest {
         }
     }
 
+    /** The branch that writes a lost id again must not stamp a directory a JSON server has used. */
+    @Test
+    void dirWithJsonDataRefusedByABoundDatabaseWithoutFiles() throws IOException {
+        Storage.mysql(db, root.resolve("a")).close();
+        for (String name : List.of("friends.json", "groups.json", "profiles.json", "friends-seeded", "history")) {
+            Path dir = Files.createDirectories(root.resolve("json-" + name));
+            if (name.equals("history")) Files.createDirectory(dir.resolve(name));
+            else Files.createFile(dir.resolve(name));
+
+            assertRefused(dir);
+
+            assertFalse(Files.exists(storeId(dir)), name);
+        }
+    }
+
     @Test
     void boundDirRefusedByAnEmptiedDatabase() throws IOException {
         Path dir = root.resolve("a");

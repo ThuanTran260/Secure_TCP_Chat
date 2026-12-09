@@ -226,12 +226,12 @@ public final class ServerMain {
     }
 
     /**
-     * Same as the marker-file form, with the marker kept by the storage the server runs on. While none of
-     * the sample accounts exists nothing is marked, so a later start that has them still seeds.
+     * Same as the marker-file form, with the marker kept by the storage the server runs on. While there is no
+     * account at all nothing is marked, so a later start that has accounts still seeds.
      */
     static boolean seedFriendsOnce(ChatServer server, Storage storage, List<String> usernames) throws IOException {
         if (storage.seeded(FRIENDS_SEEDED)) return false;
-        if (usernames.stream().noneMatch(storage.users()::exists)) return false;
+        if (storage.users().usernames().isEmpty()) return false;
         server.seedFriends(usernames);
         storage.markSeeded(FRIENDS_SEEDED);
         return true;
