@@ -7,11 +7,24 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 
-/** Writes JSON documents by replacing the target file atomically. */
+/** Finds JSON documents, and writes them by replacing the target file atomically. */
 final class JsonFiles {
     private static final ObjectMapper JSON = new ObjectMapper();
 
+    static final String UNREADABLE = "Không đọc được ";
+
     private JsonFiles() {}
+
+    /**
+     * Whether {@code path} is there.
+     *
+     * @throws IOException if that cannot be told, which must not be taken for "no data"
+     */
+    static boolean present(Path path) throws IOException {
+        if (Files.notExists(path)) return false;
+        if (!Files.exists(path)) throw new IOException(UNREADABLE + path);
+        return true;
+    }
 
     /** Serialises {@code value} to a temp file beside {@code file}, then moves it over the target. */
     static void writeAtomically(Path file, String tempPrefix, Object value) throws IOException {

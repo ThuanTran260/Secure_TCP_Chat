@@ -440,6 +440,7 @@ public final class MainView extends BorderPane {
             case "FILE_INVALID" -> "Tệp không hợp lệ hoặc quá trình gửi bị gián đoạn";
             case "FILE_NOT_FOUND" -> "Không tìm thấy tệp";
             case "MESSAGE_TOO_LARGE" -> "Tin nhắn quá dài";
+            case "MESSAGE_NOT_SAVED" -> "Không lưu được tin nhắn, hãy thử gửi lại";
             case "NOT_OWNER" -> "Chỉ trưởng nhóm mới làm được việc này";
             case "NOT_FRIENDS" -> "Hai bạn chưa là bạn bè";
             case "USER_NOT_FOUND" -> "Không tìm thấy người dùng";

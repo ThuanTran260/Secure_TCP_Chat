@@ -1,0 +1,127 @@
+LỆNH CƠ BẢN KHI CHẠY VÀ DEMO CHẾ ĐỘ MYSQL
+==========================================
+
+Chi tiết đầy đủ: README.md mục 12 "Chạy với MySQL".
+Câu SQL chạy trong MySQL Workbench: bôi đen câu cần chạy rồi bấm biểu tượng tia sét (Execute).
+
+
+1. CHẠY CHƯƠNG TRÌNH
+--------------------
+
+Server chế độ MySQL (hỏi mật khẩu keystore, rồi mật khẩu MySQL của chatapp):
+    run-server-mysql.bat
+
+Server chế độ JSON (không cần MySQL; KHÔNG chạy cùng lúc với server MySQL vì cùng cổng 5000):
+    run-server.bat
+
+Client (mỗi lần bấm mở thêm một cửa sổ; trên cùng máy với server thì gõ 127.0.0.1):
+    connect.bat
+
+Tài khoản mẫu: an / An@12345, binh / Binh@12345, chi / Chi@12345
+
+Lỗi "Public Key Retrieval is not allowed":
+    .\run-server-mysql.bat --db-url "jdbc:mysql://localhost:3306/securechat?allowPublicKeyRetrieval=true"
+
+Chuyển dữ liệu JSON cũ sang MySQL (chỉ trước lần chạy server MySQL đầu tiên, database và data-mysql\ phải trống):
+    $env:CHAT_DB_PASSWORD = "<mật-khẩu-chatapp>"
+    java -cp target/secure-tcp-chat.jar com.example.securechat.server.DbImportTool
+    Remove-Item Env:CHAT_DB_PASSWORD
+
+
+2. TÀI KHOẢN MYSQL (chạy bằng root trong Workbench)
+--------------------------------------------------
+
+Đổi mật khẩu của chatapp (khi server báo "Access denied for user 'chatapp'@'localhost'"):
+    ALTER USER 'chatapp'@'localhost' IDENTIFIED BY '<mật-khẩu-mới>';
+
+Xem user chatapp đã có và các quyền của nó:
+    SELECT user, host, plugin FROM mysql.user WHERE user = 'chatapp';
+    SHOW GRANTS FOR 'chatapp'@'localhost';
+
+
+3. XEM DỮ LIỆU (chọn database trước)
+-----------------------------------
+
+    USE securechat;
+
+Số dòng của từng bảng:
+    SELECT 'users' AS bang, COUNT(*) AS so_dong FROM users
+    UNION ALL SELECT 'profiles', COUNT(*) FROM profiles
+    UNION ALL SELECT 'friendships', COUNT(*) FROM friendships
+    UNION ALL SELECT 'friend_requests', COUNT(*) FROM friend_requests
+    UNION ALL SELECT 'chat_groups', COUNT(*) FROM chat_groups
+    UNION ALL SELECT 'group_members', COUNT(*) FROM group_members
+    UNION ALL SELECT 'messages', COUNT(*) FROM messages
+    UNION ALL SELECT 'files', COUNT(*) FROM files;
+
+Tài khoản (password_hash là mật khẩu đã băm, không phải mật khẩu thật):
+    SELECT username, created_at FROM users;
+
+Hồ sơ (chỉ có dòng cho người đã tự sửa hồ sơ; người chưa sửa dùng hồ sơ mặc định, không lưu):
+    SELECT username, display_name, gender, birth_date, bio FROM profiles;
+
+Bạn bè và lời mời kết bạn:
+    SELECT user_a, user_b, created_at FROM friendships ORDER BY seq;
+    SELECT from_user, to_user, created_at FROM friend_requests ORDER BY seq;
+
+Nhóm và thành viên:
+    SELECT g.id, g.name, g.owner, m.username, m.join_order
+    FROM chat_groups g JOIN group_members m ON m.group_id = g.id
+    ORDER BY g.seq, m.join_order;
+
+20 tin nhắn mới nhất, kèm giờ gửi dễ đọc:
+    SELECT id, conversation_id, type, sender, content,
+           FROM_UNIXTIME(sent_at / 1000) AS gui_luc
+    FROM messages ORDER BY id DESC LIMIT 20;
+
+Tin nhắn riêng giữa hai người (mã hội thoại là dm:<tên nhỏ hơn>:<tên lớn hơn>, theo thứ tự chữ cái):
+    SELECT sender, content, FROM_UNIXTIME(sent_at / 1000) AS gui_luc
+    FROM messages WHERE conversation_id = 'dm:an:binh' ORDER BY id;
+
+Tin nhắn trong các nhóm (mã hội thoại bắt đầu bằng group:):
+    SELECT conversation_id, type, sender, content FROM messages
+    WHERE conversation_id LIKE 'group:%' ORDER BY id DESC LIMIT 20;
+
+File đính kèm (bảng chỉ lưu thông tin; nội dung file nằm trong data-mysql\files):
+    SELECT file_id, file_name, kind, size, uploader, conversation_id,
+           FROM_UNIXTIME(uploaded_at / 1000) AS tai_len_luc
+    FROM files ORDER BY seq DESC;
+
+Thông tin nội bộ của server (phiên bản cấu trúc, mã gắn với data-mysql, đánh dấu đã kết bạn mẫu):
+    SELECT name, value FROM server_meta;
+
+Workbench không tự làm mới: chat thêm trên giao diện xong thì bấm Execute lại.
+
+
+4. SƠ ĐỒ QUAN HỆ (ERD)
+--------------------
+
+Sau khi server đã chạy ít nhất một lần: Database -> Reverse Engineer..., chọn kết nối,
+tick securechat, bấm Next tới cuối, Workbench vẽ sơ đồ các bảng và khóa ngoại.
+
+
+5. LƯU Ý ĐỂ KHÔNG MẤT DỮ LIỆU
+---------------------------
+
+- Chỉ XEM bảng khi server đang chạy. Không INSERT/UPDATE/DELETE bằng tay: server giữ một phần
+  dữ liệu trong bộ nhớ, sửa tay sẽ làm database và chương trình lệch nhau.
+- Database securechat và thư mục data-mysql\ là một cặp: sao lưu và khôi phục cùng nhau.
+  Sao lưu database (Command Prompt, khi server đã dừng):
+      "C:\Program Files\MySQL\MySQL Server 8.0\bin\mysqldump.exe" -u root -p securechat > securechat-backup.sql
+  rồi chép kèm cả thư mục data-mysql\.
+- File .bin trong data-mysql\files\orphaned\ là nội dung database không biết tới (ví dụ sau khi
+  khôi phục database cũ hơn). Server chỉ chuyển chúng vào đó, không xóa; kiểm tra xong mới xóa tay.
+
+
+6. LÀM LẠI TỪ ĐẦU KHI DEMO (XÓA HẾT DỮ LIỆU MYSQL, KHÔNG KHÔI PHỤC ĐƯỢC)
+---------------------------------------------------------------------
+
+Chỉ làm khi chắc chắn không cần dữ liệu cũ. Theo đúng thứ tự:
+1. Dừng server (Ctrl+C trong cửa sổ run-server-mysql.bat).
+2. Trong Workbench, bằng root:
+       DROP DATABASE securechat;
+       CREATE DATABASE securechat CHARACTER SET utf8mb4 COLLATE utf8mb4_bin;
+   (Quyền của chatapp trên securechat vẫn còn, không cần cấp lại.)
+3. Xóa thư mục data-mysql\ cạnh run-server-mysql.bat. Nếu giữ lại, server sẽ từ chối chạy vì
+   thư mục không khớp với database mới.
+4. Chạy lại run-server-mysql.bat: server tạo lại bảng và nạp lại an, binh, chi.

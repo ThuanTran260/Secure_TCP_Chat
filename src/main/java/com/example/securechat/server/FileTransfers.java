@@ -19,6 +19,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.logging.Level;
 
 /** Handles attachment control messages without blocking a session reader on downloads. */
 public final class FileTransfers {
@@ -123,6 +124,7 @@ public final class FileTransfers {
             }
         } catch (IllegalArgumentException | IOException e) {
             // Reported below, like a duplicate start.
+            logFailure("File upload start", e);
         }
         reject(session, "FILE_INVALID", message, to);
     }
@@ -136,6 +138,7 @@ public final class FileTransfers {
             byte[] decoded = Base64.getDecoder().decode(message.getData());
             upload.write(message.getIndex(), decoded);
         } catch (IllegalArgumentException | IllegalStateException | IOException e) {
+            logFailure("File chunk", e);
             abort(session.id());
             if (upload != null) ignoreRestOf(session, upload.metadata().fileId());
             error(session, "FILE_INVALID", message, upload == null ? null : upload.metadata().conversationId());
@@ -170,15 +173,46 @@ public final class FileTransfers {
                 String line = JsonCodec.encode(attachment(session, meta));
                 if (!Protocol.fitsLine(line)) throw new IllegalStateException();
                 if (!session.enqueue(line)) server.removeClient(session.id(), ChatServer.REASON_SEND_QUEUE_FULL);
-            } else if (!server.publish(attachment(session, meta))) throw new IllegalStateException();
+            } else {
+                boolean published;
+                try {
+                    published = server.publish(attachment(session, meta));
+                } catch (UnconfirmedWriteException e) {
+                    // The message may be stored, so the file it names has to stay.
+                    ChatServer.LOG.warning("[WARN] File " + meta.fileId() + " kept: its message may be stored");
+                    throw e;
+                } catch (IOException e) {
+                    // The message was not stored, so the file must not stay listed.
+                    discard(meta.fileId());
+                    throw e;
+                }
+                if (!published) throw new IllegalStateException();
+            }
             ChatServer.LOG.info("[INFO] File " + meta.fileId() + " uploaded by client " + session.id() + " (" + meta.size() + " bytes)");
         } catch (IllegalArgumentException | IllegalStateException | IOException e) {
+            logFailure("File upload", e);
             abort(session.id());
             // An end naming another file cuts off an upload whose own chunks may still be on the way.
             if (upload != null && !upload.metadata().fileId().equals(message.getFileId())) {
                 ignoreRestOf(session, upload.metadata().fileId());
             }
             error(session, "FILE_INVALID", message, upload == null ? null : upload.metadata().conversationId());
+        }
+    }
+
+    /** Storage fails with {@link IOException}; the other types refuse what the client sent. */
+    private static void logFailure(String what, Exception e) {
+        ChatServer.LOG.log(e instanceof IOException ? Level.WARNING : Level.FINE,
+                what + " failed: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+    }
+
+    /** Removes a stored upload that will not be announced; a failure to do so is only logged. */
+    private void discard(String fileId) {
+        try {
+            server.files().delete(fileId);
+        } catch (IOException e) {
+            ChatServer.LOG.warning("Unpublished file " + fileId + " not removed: "
+                    + e.getClass().getSimpleName() + ": " + e.getMessage());
         }
     }
 
@@ -224,6 +258,7 @@ public final class FileTransfers {
         try {
             meta = server.files().meta(message.getFileId()).orElse(null);
         } catch (IOException e) {
+            logFailure("File lookup", e);
             error(session, "FILE_NOT_FOUND", message, null); return;
         }
         if (meta == null) { error(session, "FILE_NOT_FOUND", message, null); return; }
@@ -250,6 +285,7 @@ public final class FileTransfers {
                         downloadError(session, message, meta.conversationId());
                     }
                 } catch (IOException e) {
+                    logFailure("File download", e);
                     downloadError(session, message, meta.conversationId());
                 } finally { downloads.remove(key); }
             });

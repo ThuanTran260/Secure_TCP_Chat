@@ -42,6 +42,9 @@ final class ClientHandler implements Runnable {
     static final String REGISTER_FULL = "Máy chủ đã đủ số tài khoản tối đa";
     static final String REGISTER_FAILED = "Không lưu được tài khoản, thử lại sau";
 
+    /** Error code for a chat message that could not be stored, and so was not delivered. */
+    static final String MESSAGE_NOT_SAVED = "MESSAGE_NOT_SAVED";
+
     /** Search query length bounds (after trimming) and the number of hits returned. */
     private static final int MAX_QUERY_LENGTH = 30;
     private static final int FILE_LIST_LIMIT = 200;
@@ -393,8 +396,14 @@ final class ClientHandler implements Runnable {
         // The server adds clientId and from, so the outgoing line is longer than the incoming one and
         // must be checked on its own: an oversized line would break the 4096-byte limit for receivers.
         ChatMessage chat = ChatMessage.chatIn(to, id, session.username(), content, server.clock().millis());
-        if (!server.publish(chat)) {
-            return reply(session, "MESSAGE_TOO_LARGE");
+        try {
+            if (!server.publish(chat)) {
+                return reply(session, "MESSAGE_TOO_LARGE");
+            }
+        } catch (IOException e) {
+            // Only storing can fail here, so nothing was delivered; the connection itself is fine.
+            LOG.warning("Message not stored: " + e.getClass().getSimpleName() + ": " + e.getMessage());
+            return reply(session, MESSAGE_NOT_SAVED, null, to);
         }
         return null;
     }

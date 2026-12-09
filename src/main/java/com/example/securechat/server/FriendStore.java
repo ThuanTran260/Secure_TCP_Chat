@@ -1,9 +1,10 @@
 package com.example.securechat.server;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import com.example.securechat.server.FriendData.FriendDelta;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -11,7 +12,8 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Persists friendships and pending friend requests as one atomically replaced JSON document.
+ * Friendships and pending friend requests, cached in memory and persisted through {@link FriendData}
+ * (by default one atomically replaced JSON document).
  *
  * <p>Callers may {@code synchronized (store)} on the store instance to make a mutation and the notifications
  * derived from it atomic (see {@code ClientHandler}: friend requests, responses, removals, profile updates and the
@@ -31,21 +33,21 @@ public final class FriendStore {
     /** A pending request from one user to another. */
     record Request(String from, String to) {}
 
-    private record Snapshot(List<Friendship> friendships, List<Request> requests) {}
+    /** The full state, and the format of the JSON document. */
+    record Snapshot(List<Friendship> friendships, List<Request> requests) {}
 
-    private static final ObjectMapper JSON = new ObjectMapper();
-    private final Path file;
+    private final FriendData data;
     private final Set<Friendship> friendships = new LinkedHashSet<>();
     private final Set<Request> requests = new LinkedHashSet<>();
 
     public FriendStore(Path file) throws IOException {
-        this.file = file.toAbsolutePath().normalize();
-        Files.createDirectories(this.file.getParent());
-        if (Files.exists(this.file)) {
-            Snapshot stored = JSON.readValue(this.file.toFile(), Snapshot.class);
-            if (stored.friendships() != null) friendships.addAll(stored.friendships());
-            if (stored.requests() != null) requests.addAll(stored.requests());
-        }
+        this(new JsonFriendData(file));
+    }
+
+    FriendStore(FriendData data) throws IOException {
+        this.data = data;
+        Snapshot stored = data.load();
+        replace(stored.friendships(), stored.requests());
     }
 
     public synchronized Relation relation(String me, String other) {
@@ -62,13 +64,19 @@ public final class FriendStore {
         if (current == Relation.FRIENDS || current == Relation.OUTGOING) return current;
         Set<Friendship> previousFriendships = new LinkedHashSet<>(friendships);
         Set<Request> previousRequests = new LinkedHashSet<>(requests);
+        FriendDelta delta;
         if (current == Relation.INCOMING) {
-            requests.remove(new Request(to, from));
-            friendships.add(Friendship.of(from, to));
+            Request pending = new Request(to, from);
+            Friendship pair = Friendship.of(from, to);
+            requests.remove(pending);
+            friendships.add(pair);
+            delta = new FriendDelta(List.of(pair), List.of(), List.of(), List.of(pending));
         } else {
-            requests.add(new Request(from, to));
+            Request sent = new Request(from, to);
+            requests.add(sent);
+            delta = new FriendDelta(List.of(), List.of(), List.of(sent), List.of());
         }
-        persistOrRollback(previousFriendships, previousRequests);
+        writeOrRestore(delta, previousFriendships, previousRequests);
         return relation(from, to);
     }
 
@@ -79,8 +87,10 @@ public final class FriendStore {
         Set<Friendship> previousFriendships = new LinkedHashSet<>(friendships);
         Set<Request> previousRequests = new LinkedHashSet<>(requests);
         requests.remove(pending);
-        if (accept) friendships.add(Friendship.of(me, requester));
-        persistOrRollback(previousFriendships, previousRequests);
+        Friendship pair = Friendship.of(me, requester);
+        boolean added = accept && friendships.add(pair);
+        writeOrRestore(new FriendDelta(added ? List.of(pair) : List.of(), List.of(), List.of(), List.of(pending)),
+                previousFriendships, previousRequests);
         return true;
     }
 
@@ -95,10 +105,13 @@ public final class FriendStore {
         if (friendships.contains(pair) && !pendingBetween) return false;
         Set<Friendship> previousFriendships = new LinkedHashSet<>(friendships);
         Set<Request> previousRequests = new LinkedHashSet<>(requests);
-        requests.remove(new Request(a, b));
-        requests.remove(new Request(b, a));
-        friendships.add(pair);
-        persistOrRollback(previousFriendships, previousRequests);
+        List<Request> dropped = new ArrayList<>();
+        for (Request pending : List.of(new Request(a, b), new Request(b, a))) {
+            if (requests.remove(pending)) dropped.add(pending);
+        }
+        boolean added = friendships.add(pair);
+        writeOrRestore(new FriendDelta(added ? List.of(pair) : List.of(), List.of(), List.of(), dropped),
+                previousFriendships, previousRequests);
         return true;
     }
 
@@ -109,7 +122,8 @@ public final class FriendStore {
         Set<Friendship> previousFriendships = new LinkedHashSet<>(friendships);
         Set<Request> previousRequests = new LinkedHashSet<>(requests);
         friendships.remove(pair);
-        persistOrRollback(previousFriendships, previousRequests);
+        writeOrRestore(new FriendDelta(List.of(), List.of(pair), List.of(), List.of()),
+                previousFriendships, previousRequests);
         return true;
     }
 
@@ -131,19 +145,41 @@ public final class FriendStore {
         return friendships.contains(Friendship.of(a, b));
     }
 
-    private void persistOrRollback(Set<Friendship> previousFriendships, Set<Request> previousRequests) throws IOException {
+    /**
+     * Persists a change already made in memory. On failure the previous state is restored and then
+     * replaced by what the backend holds, because it may have stored the change before failing. When
+     * it did, the call succeeds, so that the callers tell the users about the change.
+     */
+    private void writeOrRestore(FriendDelta delta, Set<Friendship> previousFriendships,
+            Set<Request> previousRequests) throws IOException {
+        Snapshot after = new Snapshot(List.copyOf(friendships), List.copyOf(requests));
         try {
-            persist();
+            data.write(delta, after);
         } catch (IOException e) {
-            friendships.clear();
-            friendships.addAll(previousFriendships);
-            requests.clear();
-            requests.addAll(previousRequests);
+            replace(previousFriendships, previousRequests);
+            try {
+                Snapshot stored = data.load();
+                replace(stored.friendships(), stored.requests());
+                if (friendships.equals(Set.copyOf(after.friendships()))
+                        && requests.equals(Set.copyOf(after.requests()))) {
+                    ChatServer.LOG.warning("Friend write reported a failure but the change is stored: "
+                            + e.getClass().getSimpleName() + ": " + e.getMessage());
+                    return;
+                }
+            } catch (IOException reloadFailure) {
+                e.addSuppressed(reloadFailure);
+                ChatServer.LOG.warning("Friend reload failed, cached friendships may be out of date: "
+                        + reloadFailure.getClass().getSimpleName() + ": " + reloadFailure.getMessage());
+            }
+            ChatServer.LOG.warning("Friend write failed: " + e.getClass().getSimpleName() + ": " + e.getMessage());
             throw e;
         }
     }
 
-    private void persist() throws IOException {
-        JsonFiles.writeAtomically(file, "friends-", new Snapshot(List.copyOf(friendships), List.copyOf(requests)));
+    private void replace(Collection<Friendship> newFriendships, Collection<Request> newRequests) {
+        friendships.clear();
+        friendships.addAll(newFriendships);
+        requests.clear();
+        requests.addAll(newRequests);
     }
 }

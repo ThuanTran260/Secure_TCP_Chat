@@ -66,6 +66,15 @@ class VideoPlayerTest {
         assertFalse(fx(() -> player.playingProperty().get()));
     }
 
+    /** Surefire sets securechat.mute=true, so a clip with sound plays on the wall clock without an audio line. */
+    @Test @Timeout(20) void mutedPlaybackOpensNoAudioLineAndStillAdvances() throws Exception {
+        assertTrue(Boolean.getBoolean(VideoPlayer.MUTE_PROPERTY), "surefire must set " + VideoPlayer.MUTE_PROPERTY);
+        player = open(av2, 320, 320);
+        runFx(player::play);
+        waitFor(() -> position() > 500_000, 5_000);
+        assertFalse(player.usesAudioClock());
+    }
+
     /** Extra (not in plan): a portrait phone video must be turned upright and occupy the swapped size. */
     @Test @Timeout(20) void phonePortraitVideoIsRotatedClockwise() throws Exception {
         player = open(MediaFixtures.rotatedMp4(dir), 320, 320);
