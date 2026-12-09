@@ -39,7 +39,6 @@ class MySqlProfileStoreTest extends ProfileStoreContract {
         MySqlTestDb.insertUsers(db, names);
     }
 
-    /** A round trip alone would hide a shift that reading undoes. */
     /** The server may still be committing when the client gives up; the reload has to wait for the outcome. */
     @Test
     void writeStillCommittingIsSeenByTheReload() throws Exception {
@@ -71,6 +70,7 @@ class MySqlProfileStoreTest extends ProfileStoreContract {
         }
     }
 
+    /** A round trip alone would hide a shift that reading undoes. */
     @Test
     void birthDateColumnHoldsTheSameDay() throws IOException {
         addUsers("an");

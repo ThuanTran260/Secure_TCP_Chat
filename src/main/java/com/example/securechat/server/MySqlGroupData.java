@@ -26,6 +26,16 @@ final class MySqlGroupData implements GroupData {
     @Override
     public List<GroupStore.Group> load() throws IOException {
         return db.inTransaction(c -> {
+            // Same table order as the writes (group row, then member rows), so a reload cannot deadlock with
+            // a write still in flight.
+            List<String[]> groupRows = new ArrayList<>();
+            try (PreparedStatement select = c.prepareStatement(
+                            "SELECT id, name, owner FROM chat_groups ORDER BY seq FOR SHARE");
+                    ResultSet rows = select.executeQuery()) {
+                while (rows.next()) {
+                    groupRows.add(new String[] {rows.getString(1), rows.getString(2), rows.getString(3)});
+                }
+            }
             Map<String, List<String>> members = new LinkedHashMap<>();
             try (PreparedStatement select = c.prepareStatement(
                             "SELECT group_id, username FROM group_members ORDER BY group_id, join_order FOR SHARE");
@@ -35,14 +45,8 @@ final class MySqlGroupData implements GroupData {
                 }
             }
             List<GroupStore.Group> groups = new ArrayList<>();
-            try (PreparedStatement select = c.prepareStatement(
-                            "SELECT id, name, owner FROM chat_groups ORDER BY seq FOR SHARE");
-                    ResultSet rows = select.executeQuery()) {
-                while (rows.next()) {
-                    String id = rows.getString(1);
-                    groups.add(new GroupStore.Group(id, rows.getString(2),
-                            members.getOrDefault(id, List.of()), rows.getString(3)));
-                }
+            for (String[] row : groupRows) {
+                groups.add(new GroupStore.Group(row[0], row[1], members.getOrDefault(row[0], List.of()), row[2]));
             }
             return groups;
         });

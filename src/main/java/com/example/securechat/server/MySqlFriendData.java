@@ -24,6 +24,14 @@ final class MySqlFriendData implements FriendData {
     @Override
     public FriendStore.Snapshot load() throws IOException {
         return db.inTransaction(c -> {
+            // Requests first: accepting one deletes the request row before it inserts the friendship, and
+            // reading in that order keeps a reload from deadlocking with a write still in flight.
+            List<FriendStore.Request> requests = new ArrayList<>();
+            try (PreparedStatement select = c.prepareStatement(
+                            "SELECT from_user, to_user FROM friend_requests ORDER BY seq FOR SHARE");
+                    ResultSet rows = select.executeQuery()) {
+                while (rows.next()) requests.add(new FriendStore.Request(rows.getString(1), rows.getString(2)));
+            }
             List<FriendStore.Friendship> friendships = new ArrayList<>();
             try (PreparedStatement select = c.prepareStatement(
                             "SELECT user_a, user_b FROM friendships ORDER BY seq FOR SHARE");
@@ -31,12 +39,6 @@ final class MySqlFriendData implements FriendData {
                 while (rows.next()) {
                     friendships.add(new FriendStore.Friendship(rows.getString(1), rows.getString(2)));
                 }
-            }
-            List<FriendStore.Request> requests = new ArrayList<>();
-            try (PreparedStatement select = c.prepareStatement(
-                            "SELECT from_user, to_user FROM friend_requests ORDER BY seq FOR SHARE");
-                    ResultSet rows = select.executeQuery()) {
-                while (rows.next()) requests.add(new FriendStore.Request(rows.getString(1), rows.getString(2)));
             }
             return new FriendStore.Snapshot(friendships, requests);
         });
