@@ -55,14 +55,11 @@ Một máy chạy server, các máy khác chỉ cần Java để mở giao diệ
 
 ## 4. Chạy với MySQL (tùy chọn)
 
-Cần MySQL Server 8 trở lên. Tài khoản, bạn bè, hồ sơ, nhóm, lịch sử và metadata file được lưu trong database; nội dung file đính kèm vẫn nằm trên đĩa, trong `data-mysql/files/`.
+Lưu dữ liệu vào MySQL thay cho file JSON. Hướng dẫn chi tiết từng bước: [`docs/mysql.md`](docs/mysql.md).
 
-0. **Cài MySQL Server và MySQL Workbench** trên máy chạy server chat. Hướng dẫn từng bước và cách kiểm tra MySQL đang chạy: [`docs/mysql.md`](docs/mysql.md#cài-mysql-server-làm-một-lần).
-1. **Tạo database (một lần):** mở `scripts/mysql-setup.sql` trong MySQL Workbench bằng `root`, đổi `DOI_MAT_KHAU_NAY` thành mật khẩu của bạn **trước khi** chạy. Script tạo `securechat`, `securechat_test` và user `chatapp`.
-2. **(Tùy chọn) Chuyển dữ liệu JSON cũ** bằng `DbImportTool`, **trước** lần chạy server MySQL đầu tiên. Xem [`docs/mysql.md`](docs/mysql.md).
-3. **Bấm đúp `run-server-mysql.bat`**, nhập mật khẩu keystore rồi mật khẩu `chatapp`. Client kết nối như bình thường (mục 1 hoặc 2).
-
-Ở lần chạy đầu, server nạp các tài khoản trong `config/users.properties` vào database; sau đó tài khoản chỉ nằm trong database. Quy tắc sao lưu và tránh mất dữ liệu: [`docs/mysql.md`](docs/mysql.md).
+1. **Cài MySQL Server 8+ và MySQL Workbench** trên máy chạy server chat.
+2. **Mở `scripts/mysql-setup.sql` trong Workbench**, thay `DOI_MAT_KHAU_NAY` bằng mật khẩu cho user `chatapp`, bấm ⚡ để chạy, rồi đóng file **không lưu**.
+3. **Bấm đúp `run-server-mysql.bat`**, nhập mật khẩu keystore rồi mật khẩu `chatapp` (trùng với mật khẩu ở bước 2). Client kết nối như bình thường.
 
 ## 5. Kiểm thử
 
@@ -102,7 +99,7 @@ Kết quả chạy tay: [`docs/acceptance-log.md`](docs/acceptance-log.md) (TC01
 - **Không kết nối được / hết thời gian chờ:** server chưa chạy, cổng 5000 chưa mở trên firewall, hoặc hai máy không cùng mạng.
 - **Lỗi Maven thiếu plugin (ví dụ `maven-resources-plugin`) trên máy không có Internet:** máy client hãy dùng `connect.bat` với jar nhận từ máy chủ, không cần Maven. Máy cần build thì chạy Maven một lần khi có mạng.
 - **`Thiếu CHAT_CERT_PASSWORD`:** gặp khi tự chạy lệnh `java`; đặt `$env:CHAT_CERT_PASSWORD` trước (các file `.bat` tự hỏi mật khẩu).
-- **`Public Key Retrieval is not allowed` (MySQL):** xem cuối [`docs/mysql.md`](docs/mysql.md).
+- **`Public Key Retrieval is not allowed` (MySQL):** xem [`docs/mysql.md`](docs/mysql.md#lỗi-thường-gặp).
 - **Video/âm thanh không phát:** thư viện FFmpeg đi kèm chỉ dành cho Windows x86_64.
 
 ## 7. Chạy bằng lệnh (không dùng .bat)
@@ -138,7 +135,7 @@ java -cp target/secure-tcp-chat.jar com.example.securechat.client.ClientMain loc
 ## Tài liệu thêm
 
 - [`docs/features.md`](docs/features.md): chi tiết giao diện, video/âm thanh, bạn bè, hồ sơ, album, nhóm, các message của giao thức, bảng tiêu chí chấm.
-- [`docs/mysql.md`](docs/mysql.md): `DbImportTool`, quy tắc sao lưu để không mất dữ liệu, xem ERD, xử lý lỗi MySQL. Câu lệnh SQL cho demo: [`docs/mysql-lenh-co-ban.txt`](docs/mysql-lenh-co-ban.txt).
+- [`docs/mysql.md`](docs/mysql.md): cài MySQL, đặt mật khẩu và chạy script, lỗi thường gặp, chuyển dữ liệu JSON, ERD, giữ an toàn dữ liệu. Câu lệnh SQL cho demo: [`docs/mysql-lenh-co-ban.txt`](docs/mysql-lenh-co-ban.txt).
 - [`docs/acceptance-log.md`](docs/acceptance-log.md), [`docs/acceptance-zalo.md`](docs/acceptance-zalo.md): kết quả kiểm tra bằng tay.
 - [`docs/agent-workflow.md`](docs/agent-workflow.md): phân công agent và các quyết định tích hợp.
 

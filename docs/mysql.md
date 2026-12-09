@@ -1,65 +1,98 @@
-# Lưu trữ MySQL chi tiết
+# Chạy server với MySQL
 
-Các bước rút gọn nằm ở [`README.md`](../README.md#4-chạy-với-mysql-tùy-chọn). Câu lệnh SQL hay dùng khi demo: [`mysql-lenh-co-ban.txt`](mysql-lenh-co-ban.txt).
+Chế độ MySQL lưu tài khoản, bạn bè, hồ sơ, nhóm, lịch sử và thông tin file vào database. Nội dung file đính kèm vẫn nằm trên đĩa, trong `data-mysql/files/`. Câu SQL hay dùng khi demo: [`mysql-lenh-co-ban.txt`](mysql-lenh-co-ban.txt).
 
-Mặc định server lưu dữ liệu bằng file JSON. Chế độ MySQL (tùy chọn, cần MySQL Server 8 trở lên) lưu tài khoản, bạn bè, hồ sơ, nhóm, lịch sử và metadata file trong database; nội dung file đính kèm vẫn nằm trên đĩa, trong `data-mysql/files/`.
+> MySQL chỉ cài trên **máy chạy server chat**, và phải cùng máy đó (user `chatapp` chỉ đăng nhập được từ `localhost`). Máy client không cần MySQL.
 
-## Cài MySQL Server (làm một lần)
+## Bước 1 – Cài MySQL (một lần)
 
-MySQL chỉ cần cài trên **máy chạy server chat**; máy client không cần. User `chatapp` do script tạo chỉ đăng nhập được từ `localhost`, nên MySQL và server chat phải nằm trên cùng một máy.
-
-1. **Tải và cài MySQL Community Server 8 trở lên** (bản MSI cho Windows) tại https://dev.mysql.com/downloads/mysql/. Khi trình cài hỏi cấu hình:
-   - giữ cổng **3306**;
-   - đặt mật khẩu cho **root** và ghi nhớ mật khẩu này;
-   - chọn chạy MySQL như **Windows Service**, tự khởi động cùng Windows.
-2. **Tải và cài MySQL Workbench** tại https://dev.mysql.com/downloads/workbench/.
-3. **Kiểm tra MySQL đang chạy** (PowerShell):
+1. Cài **MySQL Community Server 8 trở lên** (bản MSI): https://dev.mysql.com/downloads/mysql/. Khi cài, giữ cổng **3306**, đặt mật khẩu **root** (ghi nhớ mật khẩu này), chọn chạy như **Windows Service**.
+2. Cài **MySQL Workbench**: https://dev.mysql.com/downloads/workbench/.
+3. Kiểm tra MySQL đang chạy (PowerShell):
    ```powershell
-   Get-Service MySQL*                       # Status phải là Running
+   Get-Service MySQL*                       # Status: Running
    Test-NetConnection localhost -Port 3306  # TcpTestSucceeded : True
    ```
-   Nếu dịch vụ đang dừng: `Start-Service <tên dịch vụ ở trên>` (cần quyền Administrator).
-4. **Mở Workbench**, bấm vào kết nối **Local instance** (`root@localhost:3306`) và nhập mật khẩu root.
 
-## Tạo database và chạy server
+## Bước 2 – Đặt mật khẩu và chạy script (một lần)
 
-1. Trong Workbench: **File → Open SQL Script…**, chọn `scripts/mysql-setup.sql`. Đổi `DOI_MAT_KHAU_NAY` thành mật khẩu cho user `chatapp`, rồi bấm biểu tượng tia sét để chạy cả script.
-2. Kiểm tra lại bằng `SHOW DATABASES;`: kết quả phải có `securechat` và `securechat_test`.
-3. Bấm đúp `run-server-mysql.bat`, nhập mật khẩu keystore rồi mật khẩu `chatapp`. Ở lần chạy đầu, server tự tạo bảng và nạp tài khoản mẫu.
-4. Kiểm tra trong Workbench bằng `USE securechat; SELECT username FROM users;`: kết quả phải có `an`, `binh`, `chi`.
-5. Mở client như bình thường (`run-gui.bat` hoặc `connect.bat`).
+Script `scripts/mysql-setup.sql` tạo hai database `securechat` và `securechat_test`, cùng user `chatapp` mà server chat dùng để đăng nhập MySQL.
 
-Các lỗi hay gặp:
-- `Access denied for user 'chatapp'@'localhost'`: mật khẩu `chatapp` sai. Đổi lại bằng root theo hướng dẫn trong [`mysql-lenh-co-ban.txt`](mysql-lenh-co-ban.txt).
-- `Public Key Retrieval is not allowed`: xem cuối file này.
-
-## Chi tiết từng bước
-
-1. **Tạo database (một lần).** Mở `scripts/mysql-setup.sql` trong MySQL Workbench bằng tài khoản `root`, đổi `DOI_MAT_KHAU_NAY` thành mật khẩu của bạn **trước khi** chạy. Script tạo `securechat`, `securechat_test` (chỉ dùng cho test) và user `chatapp`. Không commit mật khẩu.
-2. **Chuyển dữ liệu JSON cũ (tùy chọn)** bằng `DbImportTool`. Phải làm **trước lần chạy server MySQL đầu tiên**: công cụ chỉ nhập vào database trống và thư mục đích trống, còn server tự nạp tài khoản khi khởi động. Tắt server JSON, chạy `mvn package -DskipTests`, rồi trong PowerShell:
-   ```powershell
-   $env:CHAT_DB_PASSWORD = "<mật-khẩu-chatapp>"
-   java -cp target/secure-tcp-chat.jar com.example.securechat.server.DbImportTool
+1. Mở **MySQL Workbench**, bấm ô **Local instance** và nhập mật khẩu root.
+2. Chọn **File → Open SQL Script…**, rồi mở `scripts/mysql-setup.sql` trong thư mục dự án.
+3. Tìm dòng sau và thay `DOI_MAT_KHAU_NAY` bằng mật khẩu bạn chọn cho `chatapp`, giữ nguyên hai dấu nháy đơn:
+   ```sql
+   CREATE USER IF NOT EXISTS 'chatapp'@'localhost' IDENTIFIED BY 'DOI_MAT_KHAU_NAY';
    ```
-   Tham số tùy chọn: `--users` (mặc định `config/users.properties`), `--from` (`data`), `--to` (`data-mysql`), `--db-url`, `--db-user`. Nếu dùng `--to` khác mặc định, hãy chạy server với `--data <thư mục đó>`.
+   Ví dụ: `IDENTIFIED BY 'Chat@2026'`. Không dùng dấu `'` trong mật khẩu. Dòng chú thích ở đầu file cũng chứa chữ này nhưng không cần sửa.
+4. Bấm biểu tượng **tia sét ⚡** (Execute) để chạy cả script. Ở khung **Output** bên dưới, mọi dòng phải có dấu tích xanh.
+5. Đóng tab script và chọn **Don't Save**. Không lưu để mật khẩu không nằm trong repo. Nếu lỡ lưu, chạy `git checkout -- scripts/mysql-setup.sql` để trả file về như cũ.
+6. Kiểm tra lại bằng câu `SHOW DATABASES;`: kết quả phải có `securechat` và `securechat_test`.
 
-   Công cụ không thay đổi gì trong `data/` và file tài khoản; khi thất bại, nó báo cần xóa hoặc sửa gì. Nếu bị ngắt giữa chừng thì chạy lại: báo `Thư mục đích không trống` thì xóa thư mục đích rồi chạy tiếp, còn báo `Cơ sở dữ liệu đã có dữ liệu` nghĩa là lần trước đã nhập xong, **đừng xóa** thư mục đích.
-3. **Chạy server.** Bấm đúp `run-server-mysql.bat`, nhập mật khẩu keystore rồi mật khẩu MySQL (không hiện ký tự). Nếu đã đặt `CHAT_CERT_PASSWORD` hoặc `CHAT_DB_PASSWORD` thì script không hỏi mật khẩu tương ứng. Tham số thêm được chuyển cho server, ví dụ `run-server-mysql.bat --port 5001`. Script chỉ build khi chưa có jar, nên sau khi cập nhật code hãy chạy `mvn package -DskipTests` trước.
-   - Khi bảng `users` còn trống, server nạp các tài khoản trong `config/users.properties` (giữ nguyên hash). Sau đó tài khoản chỉ nằm trong database: sửa file này không còn tác dụng, và tài khoản đăng ký mới không được ghi vào file. Nếu thiếu `config/users.properties` ở lần chạy MySQL đầu tiên, database khởi động mà không có tài khoản nào.
-   - Mật khẩu MySQL chỉ đọc từ biến môi trường `CHAT_DB_PASSWORD`; thiếu biến này server báo `Thiếu CHAT_DB_PASSWORD`.
-4. **Xem ERD** (sơ đồ quan hệ giữa các bảng): sau khi server đã chạy ít nhất một lần, trong Workbench chọn **Database → Reverse Engineer** rồi chọn `securechat`.
+**Mật khẩu `chatapp` là mật khẩu `run-server-mysql.bat` sẽ hỏi ở bước 3.** Hai chỗ phải giống nhau.
 
-**Quy tắc để không mất dữ liệu**
+> **Đã chạy script trước đó rồi?** Chạy lại script với mật khẩu khác **không** đổi được mật khẩu, vì script chỉ tạo user khi user chưa tồn tại. Hãy đổi mật khẩu bằng root:
+> ```sql
+> ALTER USER 'chatapp'@'localhost' IDENTIFIED BY '<mật-khẩu-mới>';
+> ```
 
-- **Không sửa bảng khi server đang chạy**: server giữ một phần dữ liệu trong bộ nhớ.
-- Database và `data-mysql/` là **một cặp**: sao lưu và khôi phục **cùng nhau**. Khi khôi phục database, chép đúng `data-mysql/files/` của lần sao lưu đó vào chỗ cũ **trước khi** chạy server.
-- Chế độ MySQL dùng thư mục riêng. Server từ chối chạy (`Thư mục dữ liệu không khớp với cơ sở dữ liệu: ...`) khi thư mục không thuộc database đang dùng; chế độ JSON cũng từ chối thư mục đã dùng cho MySQL. Đừng xóa hay sửa `data-mysql/files/.store-id`.
-- File `.bin` mà database không biết (ví dụ sau khi khôi phục database cũ hơn) được **chuyển** vào `data-mysql/files/orphaned/`, không bị xóa. Chế độ JSON cũng chuyển file `.bin` không có metadata vào `data/files/orphaned/`. Kiểm tra xong thì xóa bằng tay.
-- Chuyển lại chế độ JSON (`run-server.bat`) thì server dùng `data/` và dữ liệu JSON cũ; những gì tạo trong chế độ MySQL không có ở đó.
-- Mỗi database chỉ cho một server: server thứ hai báo `Đã có một server khác đang dùng cơ sở dữ liệu này`.
+## Bước 3 – Chạy server và kiểm tra
 
-**Lỗi `Public Key Retrieval is not allowed`:** bật SSL trên MySQL Server. Chỉ khi MySQL chạy ngay trên máy này, có thể thay bằng cách thêm `allowPublicKeyRetrieval=true` vào `--db-url` (giữ dấu ngoặc kép):
+1. Bấm đúp `run-server-mysql.bat`, nhập **mật khẩu keystore** (đặt lúc chạy `setup.bat`), rồi **mật khẩu `chatapp`** (đặt ở bước 2). Khi gõ mật khẩu, màn hình không hiện ký tự.
+2. Ở lần chạy đầu, server tự tạo bảng và nạp các tài khoản trong `config/users.properties`. Kiểm tra trong Workbench bằng câu sau; kết quả phải có `an`, `binh`, `chi`:
+   ```sql
+   USE securechat;
+   SELECT username FROM users;
+   ```
+3. Mở client như bình thường (`run-gui.bat` hoặc `connect.bat`).
+
+## Lỗi thường gặp
+
+- **`Access denied for user 'chatapp'@'localhost'`:** mật khẩu gõ vào `run-server-mysql.bat` khác mật khẩu đã đặt ở bước 2. Gõ lại cho đúng, hoặc đổi mật khẩu bằng `ALTER USER` như trên.
+- **`Communications link failure` / không kết nối được MySQL:** MySQL chưa chạy. Kiểm tra bằng `Get-Service MySQL*`, rồi chạy `Start-Service <tên dịch vụ>` với quyền Administrator.
+- **`Public Key Retrieval is not allowed`:** cách đúng là bật SSL trên MySQL. Nếu MySQL chạy ngay trên máy này, có thể dùng cách tắt kiểm tra sau (giữ nguyên dấu ngoặc kép):
+  ```powershell
+  .\run-server-mysql.bat --db-url "jdbc:mysql://localhost:3306/securechat?allowPublicKeyRetrieval=true"
+  ```
+- **`Thiếu CHAT_DB_PASSWORD`:** bạn đang chạy lệnh `java` trực tiếp. Hãy đặt `$env:CHAT_DB_PASSWORD` trước, hoặc dùng `run-server-mysql.bat`.
+- **`Thư mục dữ liệu không khớp với cơ sở dữ liệu`:** thư mục `data-mysql/` không đi cùng database đang dùng. Xem phần "Giữ an toàn dữ liệu" bên dưới.
+- **`Đã có một server khác đang dùng cơ sở dữ liệu này`:** một server chat khác đang chạy với database này; mỗi database chỉ cho một server.
+
+## Nâng cao (có thể bỏ qua)
+
+### Chuyển dữ liệu JSON cũ sang MySQL
+
+Chỉ làm **trước lần chạy server MySQL đầu tiên**, vì công cụ chỉ nhập vào database trống và thư mục `data-mysql/` trống. Trước khi chạy, tắt server JSON rồi build jar bằng `mvn package -DskipTests`.
 
 ```powershell
-.\run-server-mysql.bat --db-url "jdbc:mysql://localhost:3306/securechat?allowPublicKeyRetrieval=true"
+$env:CHAT_DB_PASSWORD = "<mật-khẩu-chatapp>"
+java -cp target/secure-tcp-chat.jar com.example.securechat.server.DbImportTool
 ```
+
+- Công cụ không sửa `data/` hay file tài khoản.
+- Tham số tùy chọn: `--users`, `--from` (mặc định `data`), `--to` (mặc định `data-mysql`), `--db-url`, `--db-user`. Nếu dùng `--to` khác mặc định thì chạy server với `--data <thư mục đó>`.
+- Nếu bị ngắt giữa chừng:
+  - Lỗi `Thư mục đích không trống`: xóa thư mục đích rồi chạy lại.
+  - Lỗi `Cơ sở dữ liệu đã có dữ liệu`: lần trước đã nhập xong, **đừng xóa** gì cả.
+
+### Tài khoản trong chế độ MySQL
+
+- Sau lần nạp đầu tiên, tài khoản chỉ nằm trong database. Sửa `config/users.properties` không còn tác dụng, và tài khoản mới đăng ký không được ghi vào file.
+- Nếu không có `config/users.properties` ở lần chạy đầu, database sẽ không có tài khoản nào.
+
+### Xem ERD
+
+Sau khi server đã chạy ít nhất một lần, trong Workbench chọn **Database → Reverse Engineer**, rồi chọn `securechat`. ERD là sơ đồ quan hệ giữa các bảng.
+
+### Giữ an toàn dữ liệu
+
+- Không sửa bảng khi server đang chạy, vì server giữ một phần dữ liệu trong bộ nhớ.
+- Database và thư mục `data-mysql/` là **một cặp**: sao lưu và khôi phục cùng nhau. Đừng xóa hay sửa `data-mysql/files/.store-id`.
+- File `.bin` mà database không biết được chuyển vào `data-mysql/files/orphaned/`, không bị xóa. Chế độ JSON cũng làm vậy với `data/files/orphaned/`. Kiểm tra xong thì tự xóa.
+- Chạy lại chế độ JSON (`run-server.bat`) sẽ dùng `data/`; dữ liệu tạo trong chế độ MySQL không có ở đó.
+
+### Tham số của `run-server-mysql.bat`
+
+- Tham số thêm vào sau tên script được chuyển thẳng cho server, ví dụ `run-server-mysql.bat --port 5001`.
+- Nếu đã đặt `CHAT_CERT_PASSWORD` hoặc `CHAT_DB_PASSWORD` thì script không hỏi mật khẩu tương ứng.
+- Script chỉ build khi chưa có jar. Sau khi cập nhật code, chạy `mvn package -DskipTests` trước.
