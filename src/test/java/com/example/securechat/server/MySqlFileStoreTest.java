@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.example.securechat.testsupport.LogCapture;
 import com.example.securechat.testsupport.MySqlTestDb;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -114,8 +115,16 @@ class MySqlFileStoreTest extends FileStoreContract {
             }
         });
 
-        IOException failure = assertThrows(IOException.class, () -> upload(store, meta));
+        LogCapture log = LogCapture.attach(ChatServer.LOG);
+        UnconfirmedWriteException failure;
+        try {
+            failure = assertThrows(UnconfirmedWriteException.class, () -> upload(store, meta));
+        } finally {
+            log.detach();
+        }
 
+        assertTrue(log.messages().stream().anyMatch(line -> line.contains(meta.fileId())
+                && line.contains("IOException: lookup refused")), log.messages().toString());
         assertEquals("insert refused", failure.getMessage());
         assertEquals(List.of("lookup refused"),
                 Arrays.stream(failure.getSuppressed()).map(Throwable::getMessage).toList());

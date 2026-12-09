@@ -97,6 +97,12 @@ public final class Storage implements AutoCloseable {
      * @throws IllegalStateException if the database already has an open storage
      */
     static Storage mysql(Database db, Path dataDir, Preparation preparation) throws IOException {
+        return mysql(db, dataDir, preparation, Database::inTransaction);
+    }
+
+    /** {@code historyCommit} runs the message inserts; tests replace it to make them fail. */
+    static Storage mysql(Database db, Path dataDir, Preparation preparation, MySqlHistoryData.Commit historyCommit)
+            throws IOException {
         db.acquireStorage();
         boolean opened = false;
         try {
@@ -105,7 +111,7 @@ public final class Storage implements AutoCloseable {
             bind(db, dataDir, filesDir);
             preparation.run();
             Storage storage = new Storage(UserStore.open(new MySqlUserData(db)),
-                    new HistoryStore(new MySqlHistoryData(db)),
+                    new HistoryStore(new MySqlHistoryData(db, historyCommit)),
                     new GroupStore(new MySqlGroupData(db)),
                     new ProfileStore(new MySqlProfileData(db)),
                     new FriendStore(new MySqlFriendData(db)),

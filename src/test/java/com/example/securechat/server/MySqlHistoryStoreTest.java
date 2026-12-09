@@ -121,6 +121,7 @@ class MySqlHistoryStoreTest extends HistoryStoreContract {
                 () -> store.append("lobby", ChatMessage.chatIn("lobby", 1, "an", "ok", 2)));
 
         assertEquals("insert refused", failure.getMessage());
+        assertFalse(failure instanceof UnconfirmedWriteException, "the check showed that nothing was stored");
         assertEquals(1, open().recent("lobby", 50).size());
     }
 
@@ -131,11 +132,21 @@ class MySqlHistoryStoreTest extends HistoryStoreContract {
             throw new IOException("insert refused");
         }));
 
-        IOException failure = assertThrows(IOException.class,
-                () -> store.append("lobby", ChatMessage.chatIn("lobby", 1, "an", "ok", 1)));
+        LogCapture log = LogCapture.attach(ChatServer.LOG);
+        UnconfirmedWriteException failure;
+        try {
+            failure = assertThrows(UnconfirmedWriteException.class,
+                    () -> store.append("lobby", ChatMessage.chatIn("lobby", 1, "an", "ok", 1)));
+        } finally {
+            log.detach();
+        }
 
         assertEquals("insert refused", failure.getMessage());
         assertEquals(1, failure.getSuppressed().length);
+        String check = failure.getSuppressed()[0].getClass().getSimpleName() + ": "
+                + failure.getSuppressed()[0].getMessage();
+        assertTrue(log.messages().stream().anyMatch(line -> line.contains("lobby") && line.contains(check)),
+                log.messages().toString());
     }
 
     @Test

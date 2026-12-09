@@ -45,8 +45,9 @@ final class MySqlHistoryData implements HistoryData {
             try {
                 landed = isRecent(conversationId, JsonCodec.encode(stored));
             } catch (IOException | RuntimeException check) {
-                e.addSuppressed(check);
-                throw e;
+                ChatServer.LOG.warning("[WARN] Unknown whether a message of " + conversationId + " was stored: "
+                        + check.getClass().getSimpleName() + ": " + check.getMessage());
+                throw new UnconfirmedWriteException(e, check);
             }
             if (!landed) throw e;
             ChatServer.LOG.warning("[WARN] Message stored although the database reported a failure: "

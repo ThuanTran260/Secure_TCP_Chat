@@ -8,8 +8,11 @@ import com.example.securechat.model.ChatMessage;
 import com.example.securechat.testsupport.LogCapture;
 import com.example.securechat.testsupport.RawTlsClient;
 import java.io.IOException;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.Base64;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -17,6 +20,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 
 /** What clients and the operator see when the server cannot store or read something. */
 @Timeout(value = 60, unit = TimeUnit.SECONDS)
@@ -109,6 +114,74 @@ class ChatServerStorageFailureTest extends ServerFeatureTestSupport {
         // The server logs before it replies, so a warning would be here by now.
         assertEquals(id, error(an, "FILE_INVALID").getFileId());
         assertFalse(log.contains("File upload failed"), log.messages().toString());
+    }
+
+    @Test void unreadableEntryAtUploadStartIsLogged() throws Exception {
+        RawTlsClient an = loginReady("an");
+        String id = UUID.randomUUID().toString();
+        Files.writeString(stored(id, ".json"), "{");
+
+        an.send(ChatMessage.fileStart(id, "lobby", "data.bin", "application/octet-stream", BYTES.length, "file"));
+
+        assertEquals(id, error(an, "FILE_INVALID").getFileId());
+        assertWarned("File upload start failed", "Exception: ");
+    }
+
+    /** A Windows lock makes writes and reads through every other handle fail. */
+    @Test @EnabledOnOs(OS.WINDOWS) void failedChunkWriteIsLogged() throws Exception {
+        RawTlsClient an = loginReady("an");
+        String id = UUID.randomUUID().toString();
+        an.send(ChatMessage.fileStart(id, "lobby", "data.bin", "application/octet-stream", BYTES.length, "file"));
+        awaitExists(stored(id, ".part"));
+
+        try (FileChannel channel = FileChannel.open(stored(id, ".part"), StandardOpenOption.WRITE);
+                FileLock lock = channel.lock()) {
+            an.send(ChatMessage.fileChunk(id, 0, Base64.getEncoder().encodeToString(BYTES)));
+
+            assertEquals(id, error(an, "FILE_INVALID").getFileId());
+        }
+        assertWarned("File chunk failed", "IOException: ");
+    }
+
+    @Test @EnabledOnOs(OS.WINDOWS) void failedDownloadReadIsLogged() throws Exception {
+        RawTlsClient an = loginReady("an");
+        String id = startUpload(an, "lobby");
+        an.send(ChatMessage.fileEnd(id));
+        await(an, m -> id.equals(m.getFileId()));
+
+        try (FileChannel channel = FileChannel.open(stored(id, ".bin"), StandardOpenOption.WRITE);
+                FileLock lock = channel.lock()) {
+            an.send(ChatMessage.fileGet(id));
+
+            assertEquals(id, error(an, "FILE_INVALID").getFileId());
+        }
+        assertWarned("File download failed", "IOException: ");
+    }
+
+    @Test void refusedStartAndChunkAreNotLoggedAsStorageFailures() throws Exception {
+        RawTlsClient an = loginReady("an");
+        String stored = startUpload(an, "lobby");
+        an.send(ChatMessage.fileEnd(stored));
+        await(an, m -> stored.equals(m.getFileId()));
+
+        // An id that is already taken.
+        an.send(ChatMessage.fileStart(stored, "lobby", "data.bin", "application/octet-stream", 3, "file"));
+        error(an, "FILE_INVALID");
+        // A chunk out of order.
+        String id = UUID.randomUUID().toString();
+        an.send(ChatMessage.fileStart(id, "lobby", "data.bin", "application/octet-stream", 3, "file"));
+        an.send(ChatMessage.fileChunk(id, 1, Base64.getEncoder().encodeToString(BYTES)));
+        error(an, "FILE_INVALID");
+
+        assertFalse(log.contains("failed"), log.messages().toString());
+    }
+
+    private static void awaitExists(Path file) throws InterruptedException {
+        long deadline = System.nanoTime() + WAIT.toNanos();
+        while (!Files.exists(file)) {
+            assertTrue(System.nanoTime() < deadline, "Not created: " + file);
+            Thread.sleep(10);
+        }
     }
 
     /** A directory where the history file belongs makes every append to the conversation fail. */

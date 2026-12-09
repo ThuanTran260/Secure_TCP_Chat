@@ -127,7 +127,7 @@ Trên màn hình đăng nhập của giao diện, chọn **Chưa có tài khoả
 
 ## 9. Kiểm thử
 
-Chạy toàn bộ **799 test** tự động (đếm từ `target/surefire-reports` sau `mvn -q test` trên nhánh `feat/zalo-social`; dùng `mvn -q clean test` để xóa báo cáo cũ trước khi đếm), gồm test hội thoại, media, client, 11 tiêu chí đầu-cuối, tính năng bạn bè/hồ sơ, nhóm và lưu trữ MySQL. Không đặt biến môi trường MySQL thì **132 test MySQL được bỏ qua** (667 test chạy); đặt đủ ba biến bên dưới thì cả 799 test chạy, không bỏ qua test nào:
+Chạy toàn bộ **804 test** tự động (đếm từ `target/surefire-reports` sau `mvn -q test` trên nhánh `feat/zalo-social`; dùng `mvn -q clean test` để xóa báo cáo cũ trước khi đếm), gồm test hội thoại, media, client, 11 tiêu chí đầu-cuối, tính năng bạn bè/hồ sơ, nhóm và lưu trữ MySQL. Không đặt biến môi trường MySQL thì **133 test MySQL được bỏ qua** (671 test chạy); đặt đủ ba biến bên dưới thì cả 804 test chạy, không bỏ qua test nào:
 
 ```powershell
 mvn -q test
@@ -279,7 +279,7 @@ Phân công agent và các quyết định tích hợp nằm tại [`docs/agent-
 
 **Kiểm thử**
 
-- `mvn -q test` trên nhánh này: **799 test, 0 failure** (đếm từ `target/surefire-reports`), trong đó 132 test MySQL được bỏ qua khi không đặt biến `CHAT_TEST_DB_*` và không test nào bị bỏ qua khi đặt đủ; khớp với con số ở mục 9.
+- `mvn -q test` trên nhánh này: **804 test, 0 failure** (đếm từ `target/surefire-reports`), trong đó 133 test MySQL được bỏ qua khi không đặt biến `CHAT_TEST_DB_*` và không test nào bị bỏ qua khi đặt đủ; khớp với con số ở mục 9.
 - Test mới cho tính năng này: `ChatServerFriendTest`, `ChatServerProfileTest`, `ChatClientExtTest`, `ChatStateTest`, `AvatarImagesTest`.
 - Chưa kiểm tra bằng tay: các thao tác GUI của kết bạn, hủy kết bạn, đăng xuất, tìm kiếm và hồ sơ. Trạng thái nằm tại [`docs/acceptance-zalo.md`](docs/acceptance-zalo.md) (**Chờ kiểm tra thủ công**).
 

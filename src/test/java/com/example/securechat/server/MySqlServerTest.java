@@ -7,6 +7,7 @@ import com.example.securechat.testsupport.RawTlsClient;
 import com.example.securechat.testsupport.TestPng;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.sql.Statement;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -14,6 +15,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Predicate;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
@@ -32,6 +34,8 @@ class MySqlServerTest extends ServerFeatureTestSupport {
     /** Stays open across server restarts, as one database connection owner. */
     private static Database db;
     private Storage storage;
+    /** How the next server's message inserts run. */
+    private MySqlHistoryData.Commit historyCommit = Database::inTransaction;
 
     @BeforeAll static void openDatabase() throws IOException {
         db = MySqlTestDb.open();
@@ -54,7 +58,7 @@ class MySqlServerTest extends ServerFeatureTestSupport {
     @Override void restartServer(int capacity) throws Exception {
         if (server != null) server.stop();
         if (storage != null) storage.close();
-        storage = Storage.mysql(db, dataDir);
+        storage = Storage.mysql(db, dataDir, () -> {}, historyCommit);
         server = new ChatServer(serverCtx, storage, 0,
                 new ServerOptions(Duration.ofSeconds(5), capacity, LoginThrottle.defaults(), dataDir), clock);
         port = server.start();
@@ -141,6 +145,47 @@ class MySqlServerTest extends ServerFeatureTestSupport {
         assertFalse(ServerMain.seedFriendsOnce(server, storage, sample));
         assertFalse(server.friends().areFriends("an", "binh"));
         assertTrue(server.friends().areFriends("an", "chi"));
+    }
+
+    /**
+     * The message commits, but neither its acknowledgement nor the check that follows gets through. The file
+     * it names must not be removed: the database answers again for that.
+     */
+    @Test void uploadIsKeptWhenItsMessageMayBeStored() throws Exception {
+        AtomicBoolean tableAway = new AtomicBoolean();
+        historyCommit = (database, work) -> {
+            database.inTransaction(work);
+            // Without its table the confirming read fails, while the rest of the database still answers.
+            execute("RENAME TABLE messages TO messages_away");
+            tableAway.set(true);
+            throw new IOException("acknowledgement lost");
+        };
+        restartServer(Protocol.DEFAULT_SEND_QUEUE_CAPACITY);
+        RawTlsClient an = loginReady("an"), binh = loginReady("binh");
+        befriend(an, "an", binh, "binh");
+        byte[] picture = TestPng.bytes(10_000);
+        String fileId;
+        try {
+            fileId = upload(an, "dm:an:binh", picture);
+
+            assertEquals(fileId, error(an, "FILE_INVALID").getFileId());
+        } finally {
+            if (tableAway.get()) execute("RENAME TABLE messages_away TO messages");
+        }
+
+        binh.send(ChatMessage.historyRequest("dm:an:binh"));
+        assertTrue(until(binh, m -> "history_end".equals(m.getType())).stream()
+                .anyMatch(m -> fileId.equals(m.getFileId())), "the message is stored");
+        binh.send(ChatMessage.fileGet(fileId));
+        assertArrayEquals(picture, download(binh, fileId));
+    }
+
+    private static void execute(String sql) throws IOException {
+        db.query(c -> {
+            try (Statement statement = c.createStatement()) {
+                return statement.execute(sql);
+            }
+        });
     }
 
     private String upload(RawTlsClient client, String conversation, byte[] data) throws IOException {

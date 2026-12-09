@@ -165,8 +165,9 @@ public final class FileStore {
             } catch (IOException | RuntimeException lookup) {
                 // Unknown: keep the content. The next start sets it aside if there is no entry.
                 keep = true;
-                e.addSuppressed(lookup);
-                throw e;
+                ChatServer.LOG.warning("[WARN] Unknown whether file " + meta.fileId() + " was recorded, "
+                        + "keeping its content: " + lookup.getClass().getSimpleName() + ": " + lookup.getMessage());
+                throw new UnconfirmedWriteException(e, lookup);
             }
             if (!keep) throw e;
             ChatServer.LOG.warning("[WARN] File " + meta.fileId() + " is stored although recording it failed: "
