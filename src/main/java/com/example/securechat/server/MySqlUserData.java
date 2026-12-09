@@ -16,11 +16,17 @@ final class MySqlUserData implements UserData {
         this.db = db;
     }
 
+    /**
+     * Reads under a shared lock in its own transaction, which waits for a commit still in flight: after a
+     * failed write the reload must give the final answer. Nothing else writes at start-up, so the lock costs
+     * nothing there.
+     */
     @Override
     public Map<String, String> load() throws IOException {
-        return db.query(c -> {
+        return db.inTransaction(c -> {
             Map<String, String> users = new HashMap<>();
-            try (PreparedStatement select = c.prepareStatement("SELECT username, password_hash FROM users");
+            try (PreparedStatement select = c.prepareStatement(
+                            "SELECT username, password_hash FROM users FOR SHARE");
                     ResultSet rows = select.executeQuery()) {
                 while (rows.next()) users.put(rows.getString(1), rows.getString(2));
             }

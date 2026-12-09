@@ -17,13 +17,18 @@ final class MySqlProfileData implements ProfileData {
         this.db = db;
     }
 
+    /**
+     * Reads under a shared lock in its own transaction, which waits for a commit still in flight: after a
+     * failed write the reload must give the final answer. Nothing else writes at start-up, so the lock costs
+     * nothing there.
+     */
     @Override
     public List<ProfileStore.Profile> load() throws IOException {
-        return db.query(c -> {
+        return db.inTransaction(c -> {
             List<ProfileStore.Profile> profiles = new ArrayList<>();
             try (PreparedStatement select = c.prepareStatement(
                             "SELECT username, display_name, avatar_file_id, birth_date, gender, bio, cover_file_id "
-                                    + "FROM profiles");
+                                    + "FROM profiles FOR SHARE");
                     ResultSet rows = select.executeQuery()) {
                 while (rows.next()) {
                     // LocalDate both ways, so no time zone can move the day.

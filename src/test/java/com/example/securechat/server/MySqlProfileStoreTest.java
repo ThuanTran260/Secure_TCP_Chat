@@ -6,6 +6,9 @@ import com.example.securechat.testsupport.MySqlTestDb;
 import java.io.IOException;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -37,6 +40,37 @@ class MySqlProfileStoreTest extends ProfileStoreContract {
     }
 
     /** A round trip alone would hide a shift that reading undoes. */
+    /** The server may still be committing when the client gives up; the reload has to wait for the outcome. */
+    @Test
+    void writeStillCommittingIsSeenByTheReload() throws Exception {
+        addUsers("an");
+        open().update("an", "An", null);
+        ProfileData real = data();
+        List<Thread> commits = new ArrayList<>();
+        ProfileStore store = new ProfileStore(new ProfileData() {
+            @Override
+            public List<ProfileStore.Profile> load() throws IOException {
+                return real.load();
+            }
+
+            @Override
+            public void upsert(ProfileStore.Profile profile, List<ProfileStore.Profile> after) throws IOException {
+                commits.add(MySqlTestDb.commitLater(c -> {
+                    MySqlProfileData.saveRow(c, profile);
+                    return null;
+                }, Duration.ofSeconds(1)));
+                throw new IOException("read timed out");
+            }
+        });
+        try {
+            assertEquals("Mới", store.update("an", "Mới", null).displayName());
+
+            assertEquals("Mới", open().get("an").displayName());
+        } finally {
+            for (Thread commit : commits) commit.join();
+        }
+    }
+
     @Test
     void birthDateColumnHoldsTheSameDay() throws IOException {
         addUsers("an");

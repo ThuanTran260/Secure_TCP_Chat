@@ -16,12 +16,17 @@ final class MySqlFriendData implements FriendData {
         this.db = db;
     }
 
+    /**
+     * Reads under a shared lock in its own transaction, which waits for a commit still in flight: after a
+     * failed write the reload must give the final answer. Nothing else writes at start-up, so the lock costs
+     * nothing there.
+     */
     @Override
     public FriendStore.Snapshot load() throws IOException {
-        return db.query(c -> {
+        return db.inTransaction(c -> {
             List<FriendStore.Friendship> friendships = new ArrayList<>();
             try (PreparedStatement select = c.prepareStatement(
-                            "SELECT user_a, user_b FROM friendships ORDER BY seq");
+                            "SELECT user_a, user_b FROM friendships ORDER BY seq FOR SHARE");
                     ResultSet rows = select.executeQuery()) {
                 while (rows.next()) {
                     friendships.add(new FriendStore.Friendship(rows.getString(1), rows.getString(2)));
@@ -29,7 +34,7 @@ final class MySqlFriendData implements FriendData {
             }
             List<FriendStore.Request> requests = new ArrayList<>();
             try (PreparedStatement select = c.prepareStatement(
-                            "SELECT from_user, to_user FROM friend_requests ORDER BY seq");
+                            "SELECT from_user, to_user FROM friend_requests ORDER BY seq FOR SHARE");
                     ResultSet rows = select.executeQuery()) {
                 while (rows.next()) requests.add(new FriendStore.Request(rows.getString(1), rows.getString(2)));
             }

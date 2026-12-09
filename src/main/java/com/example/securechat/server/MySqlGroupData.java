@@ -18,12 +18,17 @@ final class MySqlGroupData implements GroupData {
         this.db = db;
     }
 
+    /**
+     * Reads under a shared lock in its own transaction, which waits for a commit still in flight: after a
+     * failed write the reload must give the final answer. Nothing else writes at start-up, so the lock costs
+     * nothing there.
+     */
     @Override
     public List<GroupStore.Group> load() throws IOException {
-        return db.query(c -> {
+        return db.inTransaction(c -> {
             Map<String, List<String>> members = new LinkedHashMap<>();
             try (PreparedStatement select = c.prepareStatement(
-                            "SELECT group_id, username FROM group_members ORDER BY group_id, join_order");
+                            "SELECT group_id, username FROM group_members ORDER BY group_id, join_order FOR SHARE");
                     ResultSet rows = select.executeQuery()) {
                 while (rows.next()) {
                     members.computeIfAbsent(rows.getString(1), id -> new ArrayList<>()).add(rows.getString(2));
@@ -31,7 +36,7 @@ final class MySqlGroupData implements GroupData {
             }
             List<GroupStore.Group> groups = new ArrayList<>();
             try (PreparedStatement select = c.prepareStatement(
-                            "SELECT id, name, owner FROM chat_groups ORDER BY seq");
+                            "SELECT id, name, owner FROM chat_groups ORDER BY seq FOR SHARE");
                     ResultSet rows = select.executeQuery()) {
                 while (rows.next()) {
                     String id = rows.getString(1);
